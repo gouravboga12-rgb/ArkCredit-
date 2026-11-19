@@ -129,16 +129,6 @@ export const LoginScreen: React.FC = () => {
             {...register('password')}
           />
 
-          {/* Continue with Google */}
-          <div className="pt-1">
-            <GoogleButton
-              onClick={() => googleLogin()}
-              disabled={isGoogleLoading || isSubmitting}
-            >
-              {isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}
-            </GoogleButton>
-          </div>
-
           {/* Sign In Primary Button */}
           <div className="pt-1">
             <GoldButton type="submit" isLoading={isSubmitting}>
@@ -163,8 +153,19 @@ export const LoginScreen: React.FC = () => {
             <div className="flex-1 h-[1px] bg-akr-border/60" />
           </div>
 
-          {/* Create Account Button */}
+          {/* Continue with Google */}
           <div>
+            <GoogleButton
+              type="button"
+              onClick={() => googleLogin()}
+              disabled={isGoogleLoading || isSubmitting}
+            >
+              {isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}
+            </GoogleButton>
+          </div>
+
+          {/* Create Account Button */}
+          <div className="pt-1">
             <OutlineGoldButton
               type="button"
               onClick={() => navigate('/app/signup')}
