@@ -604,17 +604,6 @@ export const CardsScreen: React.FC = () => {
                       <span className="text-zinc-500">Status:</span>
                       <span className="text-amber-400 font-bold uppercase">Pending Admin Approval</span>
                     </div>
-                    {(userCardRequest?.cibilScore || submittedRequest?.cibilScore) ? (
-                      <div className="flex justify-between pt-1 border-t border-zinc-800/80">
-                        <span className="text-zinc-500">CIBIL Credit Score:</span>
-                        <span className="text-emerald-400 font-bold">
-                          {userCardRequest?.cibilScore || submittedRequest?.cibilScore} / 900
-                          {(userCardRequest?.cibilScoreBand || submittedRequest?.cibilScoreBand)
-                            ? ` (${userCardRequest?.cibilScoreBand || submittedRequest?.cibilScoreBand})`
-                            : ''}
-                        </span>
-                      </div>
-                    ) : null}
                   </div>
 
                   <p className="text-[11px] text-zinc-500">
@@ -717,15 +706,6 @@ export const CardsScreen: React.FC = () => {
                 <span className="text-zinc-500">Status:</span>
                 <span className="text-amber-400 font-bold uppercase">Pending Admin Review</span>
               </div>
-              {submittedRequest.cibilScore ? (
-                <div className="flex justify-between pt-1 border-t border-zinc-800/80">
-                  <span className="text-zinc-500">CIBIL Credit Score:</span>
-                  <span className="text-emerald-400 font-bold">
-                    {submittedRequest.cibilScore} / 900
-                    {submittedRequest.cibilScoreBand ? ` (${submittedRequest.cibilScoreBand})` : ''}
-                  </span>
-                </div>
-              ) : null}
             </div>
 
             <p className="text-[11px] text-zinc-500">

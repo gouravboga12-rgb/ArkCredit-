@@ -39,6 +39,7 @@ import { CardRequest, CardRequestStatus, Consumer, DuesPlan } from '../../../cor
 import { formatCurrency, formatDateTimeIST, formatDateOnlyIST } from '../../../core/formatters';
 import { useStore } from '../../../store';
 import { Modal, StatusBadge, GoldButton, Skeleton } from '../../../components/ui';
+import { openCibilReportPdf, downloadCibilReportPdf } from '../../../utils/cibilPdf';
 
 export const CardRequestsScreen: React.FC = () => {
   const [requests, setRequests] = useState<CardRequest[]>([]);
@@ -1314,11 +1315,9 @@ export const CardRequestsScreen: React.FC = () => {
                     <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
                       {viewingRequest.cibilScoreBand || 'Checked'}
                     </span>
-                    {viewingRequest.phoneOtpVerified && (
-                      <span className="text-[10px] text-emerald-400 font-semibold">
-                        ✓ Mobile OTP Verified
-                      </span>
-                    )}
+                    <span className="text-[10px] text-emerald-400 font-semibold">
+                      ✓ Consent Recorded
+                    </span>
                   </div>
                 ) : (
                   <span className="text-zinc-400 text-xs block mt-1">
@@ -2055,21 +2054,35 @@ export const CardRequestsScreen: React.FC = () => {
                     ? 'text-amber-300 border-amber-500/30 bg-amber-500/10'
                     : 'text-red-400 border-red-500/40 bg-red-500/10';
 
+            const scorePct = Math.max(0, Math.min(100, ((score - 300) / 600) * 100));
+            const totalMonthlyEmi = (report?.tradelines || []).reduce((sum, t) => sum + (t.emiAmount || 0), 0);
+            const declaredIncome = cibilViewingRequest.monthlyIncome || 0;
+            const foirPct = declaredIncome > 0 ? Math.round((totalMonthlyEmi / declaredIncome) * 100) : null;
+            const totalOverdue = report?.summary?.totalOverdueAmount || 0;
+            const isHighRisk = score > 0 && (score < 650 || totalOverdue > 0);
+            const isLowRisk = score >= 730 && totalOverdue === 0 && (foirPct === null || foirPct <= 45);
+            const suggestedLimit =
+              score >= 750 && totalOverdue === 0
+                ? 150000
+                : score >= 700 && totalOverdue === 0
+                  ? 100000
+                  : score >= 650
+                    ? 50000
+                    : 25000;
+
             return (
               <div className="space-y-4 text-left text-xs">
-                {/* Top Identity & Mode Banner */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-[#18181D] border border-zinc-800">
+                {/* Top Identity, PDF Actions & Refresh Bar */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#18181D] border border-zinc-800">
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-white text-sm">{cibilViewingRequest.fullName}</span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
                         {mode === 'live' ? 'Live Satmat Bureau' : 'Satmat PDF v7.2 Test Case'}
                       </span>
-                      {cibilViewingRequest.phoneOtpVerified && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                          ✓ Phone OTP Verified
-                        </span>
-                      )}
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                        ✓ Consent Recorded
+                      </span>
                     </div>
                     <p className="text-[11px] font-mono text-zinc-400">
                       PAN: <strong className="text-zinc-200">{cibilViewingRequest.panNumber}</strong> • Mobile:{' '}
@@ -2078,15 +2091,39 @@ export const CardRequestsScreen: React.FC = () => {
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
-                    disabled={isGeneratingCibil}
-                    className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-akr-gold font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingCibil ? 'animate-spin' : ''}`} />
-                    <span>{isGeneratingCibil ? 'Generating...' : report ? 'Refresh CIBIL' : 'Generate CIBIL Report'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {report && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openCibilReportPdf(cibilViewingRequest, report)}
+                          className="px-3 py-2 rounded-xl bg-akr-gold hover:bg-amber-400 text-black font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                          title="Open formatted CIBIL report in PDF viewer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open in PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadCibilReportPdf(cibilViewingRequest, report)}
+                          className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          title="Download CIBIL report as PDF"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download PDF</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
+                      disabled={isGeneratingCibil}
+                      className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-akr-gold ${isGeneratingCibil ? 'animate-spin' : ''}`} />
+                      <span>{isGeneratingCibil ? 'Generating...' : report ? 'Refresh' : 'Generate CIBIL Report'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {!report ? (
@@ -2109,64 +2146,147 @@ export const CardRequestsScreen: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    {/* CIBIL Score & Summary Metrics */}
+                    {/* High Risk Overdue Warning Banner */}
+                    {isHighRisk && (
+                      <div className="p-3 rounded-xl bg-red-950/50 border border-red-600/50 flex items-start gap-2.5 text-red-200">
+                        <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                        <div>
+                          <strong className="text-xs font-bold text-red-300 block">
+                            Underwriting Risk Flag Detected
+                          </strong>
+                          <span className="text-[11px] text-red-200/90">
+                            {totalOverdue > 0
+                              ? `Applicant currently carries ${formatCurrency(totalOverdue)} in past-due bureau obligations (${report.summary?.overdueAccountsCount || 1} overdue account(s)). `
+                              : ''}
+                            {score < 650 ? `CIBIL score (${score}) is below the standard 650 threshold. ` : ''}
+                            Verify repayment intent or reject before issuing a credit line.
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* CIBIL Score Meter + Underwriting Assessment + Summary Metrics */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div className={`p-4 rounded-xl border flex flex-col justify-between ${scoreColorClass}`}>
-                        <span className="text-[10px] uppercase font-bold tracking-wider opacity-90">
-                          {report.scoreName || 'CIBILTransUnionScore3'}
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] uppercase font-bold tracking-wider opacity-90">
+                            {report.scoreName || 'CIBILTransUnionScore3'}
+                          </span>
+                          {report.populationRank && (
+                            <span className="text-[10px] font-mono opacity-80">Top {report.populationRank}%</span>
+                          )}
+                        </div>
+
                         <div className="my-2 flex items-baseline gap-2">
                           <span className="text-4xl font-serif font-extrabold text-white">{score}</span>
                           <span className="text-xs text-zinc-300 font-mono">/ 900</span>
                         </div>
+
+                        {/* 300 - 900 Visual Score Scale */}
+                        <div className="space-y-1 my-1">
+                          <div className="relative h-2 rounded-full overflow-hidden bg-zinc-900 flex">
+                            <div className="w-[58%] bg-red-500/80" />
+                            <div className="w-[8%] bg-amber-400/85" />
+                            <div className="w-[9%] bg-akr-gold" />
+                            <div className="w-[25%] bg-emerald-500" />
+                            <div
+                              className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_6px_#fff]"
+                              style={{ left: `calc(${scorePct}% - 2px)` }}
+                            />
+                          </div>
+                          <div className="flex justify-between text-[9px] font-mono text-zinc-400">
+                            <span>300</span>
+                            <span>650</span>
+                            <span>700</span>
+                            <span>750</span>
+                            <span>900</span>
+                          </div>
+                        </div>
+
                         <div className="flex items-center justify-between text-[11px] pt-2 border-t border-white/10">
                           <span className="font-bold uppercase">{band}</span>
-                          {report.populationRank && (
-                            <span className="font-mono opacity-80">Rank Top {report.populationRank}%</span>
-                          )}
+                          <span className="text-[10px] font-mono opacity-90">
+                            Suggested Limit: {formatCurrency(suggestedLimit)}
+                          </span>
                         </div>
                       </div>
 
-                      <div className="md:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
-                          <span className="text-[10px] uppercase text-zinc-500 block">On-Time Payments</span>
-                          <span className="text-base font-bold text-emerald-400 font-mono">
-                            {report.summary?.onTimePaymentHistory || 'N/A'}
-                          </span>
+                      <div className="md:col-span-2 flex flex-col gap-2.5">
+                        {/* Underwriting FOIR / DTI Recommendation Strip */}
+                        <div
+                          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                            isHighRisk
+                              ? 'bg-red-950/30 border-red-800/60'
+                              : isLowRisk
+                                ? 'bg-emerald-950/30 border-emerald-700/50'
+                                : 'bg-amber-950/25 border-amber-700/50'
+                          }`}
+                        >
+                          <div>
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-400 block">
+                              Underwriting Recommendation
+                            </span>
+                            <span className="text-xs font-bold text-white">
+                              {isHighRisk
+                                ? 'High Risk — Manual Scrutiny / Reject Recommended'
+                                : isLowRisk
+                                  ? 'Low Risk — Strong Repayment Profile (Eligible for Approval)'
+                                  : 'Moderate Risk — Review Active EMIs & Limit'}
+                            </span>
+                          </div>
+                          <div className="text-left sm:text-right font-mono">
+                            <span className="text-[10px] text-zinc-400 block">
+                              Active Bureau EMIs: <strong className="text-white">{formatCurrency(totalMonthlyEmi)}/mo</strong>
+                            </span>
+                            <span className="text-[10px] text-zinc-400 block">
+                              {foirPct !== null
+                                ? `EMI-to-Income (FOIR): ${foirPct}% of ${formatCurrency(declaredIncome)}`
+                                : 'Declared income not specified'}
+                            </span>
+                          </div>
                         </div>
-                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
-                          <span className="text-[10px] uppercase text-zinc-500 block">Card Utilization</span>
-                          <span className="text-base font-bold text-akr-gold font-mono">
-                            {report.summary?.creditCardUtilization || 'N/A'}
-                          </span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
-                          <span className="text-[10px] uppercase text-zinc-500 block">Active Accounts</span>
-                          <span className="text-base font-bold text-white font-mono">
-                            {report.summary?.activeAccountsCount ?? 0} / {report.summary?.totalAccountsCount ?? 0}
-                          </span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
-                          <span className="text-[10px] uppercase text-zinc-500 block">Current Balance</span>
-                          <span className="text-base font-bold text-white font-mono">
-                            {formatCurrency(report.summary?.totalCurrentBalance || 0)}
-                          </span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
-                          <span className="text-[10px] uppercase text-zinc-500 block">Total Overdue</span>
-                          <span
-                            className={`text-base font-bold font-mono ${
-                              (report.summary?.totalOverdueAmount || 0) > 0 ? 'text-red-400' : 'text-emerald-400'
-                            }`}
-                          >
-                            {formatCurrency(report.summary?.totalOverdueAmount || 0)}
-                          </span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
-                          <span className="text-[10px] uppercase text-zinc-500 block">Credit Inquiries</span>
-                          <span className="text-base font-bold text-zinc-200 font-mono">
-                            {report.summary?.totalInquiries ?? 0} ({report.summary?.oldestAccountMonths || 0} mo)
-                          </span>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                            <span className="text-[10px] uppercase text-zinc-500 block">On-Time Payments</span>
+                            <span className="text-base font-bold text-emerald-400 font-mono">
+                              {report.summary?.onTimePaymentHistory || 'N/A'}
+                            </span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                            <span className="text-[10px] uppercase text-zinc-500 block">Card Utilization</span>
+                            <span className="text-base font-bold text-akr-gold font-mono">
+                              {report.summary?.creditCardUtilization || 'N/A'}
+                            </span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                            <span className="text-[10px] uppercase text-zinc-500 block">Active Accounts</span>
+                            <span className="text-base font-bold text-white font-mono">
+                              {report.summary?.activeAccountsCount ?? 0} / {report.summary?.totalAccountsCount ?? 0}
+                            </span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                            <span className="text-[10px] uppercase text-zinc-500 block">Current Balance</span>
+                            <span className="text-base font-bold text-white font-mono">
+                              {formatCurrency(report.summary?.totalCurrentBalance || 0)}
+                            </span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                            <span className="text-[10px] uppercase text-zinc-500 block">Total Overdue</span>
+                            <span
+                              className={`text-base font-bold font-mono ${
+                                (report.summary?.totalOverdueAmount || 0) > 0 ? 'text-red-400' : 'text-emerald-400'
+                              }`}
+                            >
+                              {formatCurrency(report.summary?.totalOverdueAmount || 0)}
+                            </span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                            <span className="text-[10px] uppercase text-zinc-500 block">Credit Inquiries</span>
+                            <span className="text-base font-bold text-zinc-200 font-mono">
+                              {report.summary?.totalInquiries ?? 0} ({report.summary?.oldestAccountMonths || 0} mo)
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
