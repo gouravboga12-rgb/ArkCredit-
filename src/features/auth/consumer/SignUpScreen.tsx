@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useGoogleLogin } from '@react-oauth/google';
@@ -25,11 +25,25 @@ import { GoldButton, GoogleButton, InputField } from '../../../components/ui';
 
 export const SignUpScreen: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = (location.state as {
+    googleProfile?: GoogleProfileInfo;
+    googleToken?: { accessToken?: string; credential?: string };
+    fromGoogleLogin?: boolean;
+  } | null) || null;
+
   const [serverError, setServerError] = useState<string | null>(null);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [alreadyRegisteredError, setAlreadyRegisteredError] = useState(false);
-  const [googleProfile, setGoogleProfile] = useState<GoogleProfileInfo | null>(null);
-  const [googleToken, setGoogleToken] = useState<{ accessToken?: string; credential?: string } | null>(null);
+  const [googleProfile, setGoogleProfile] = useState<GoogleProfileInfo | null>(
+    locationState?.googleProfile || null
+  );
+  const [googleToken, setGoogleToken] = useState<{ accessToken?: string; credential?: string } | null>(
+    locationState?.googleToken || null
+  );
+  const [fromGoogleLogin, setFromGoogleLogin] = useState<boolean>(
+    Boolean(locationState?.fromGoogleLogin && locationState?.googleProfile)
+  );
 
   // Email OTP state for standard signup
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
@@ -66,6 +80,16 @@ export const SignUpScreen: React.FC = () => {
       agreeTerms: false,
     },
   });
+
+  useEffect(() => {
+    if (locationState?.googleProfile && locationState?.googleToken) {
+      setGoogleProfile(locationState.googleProfile);
+      setGoogleToken(locationState.googleToken);
+      setFromGoogleLogin(Boolean(locationState.fromGoogleLogin));
+      setValue('fullName', locationState.googleProfile.name || '', { shouldValidate: true });
+      setValue('email', locationState.googleProfile.email || '', { shouldValidate: true });
+    }
+  }, [locationState, setValue]);
 
   const onSubmit = async (data: ConsumerSignUpFormData) => {
     try {
@@ -191,6 +215,7 @@ export const SignUpScreen: React.FC = () => {
   const handleDisconnectGoogle = () => {
     setGoogleProfile(null);
     setGoogleToken(null);
+    setFromGoogleLogin(false);
     setValue('email', '');
     setValue('fullName', '');
     setServerError(null);
@@ -372,7 +397,9 @@ export const SignUpScreen: React.FC = () => {
             {googleProfile && (
               <div className="mb-4 p-2.5 rounded-xl bg-akr-gold/10 border border-akr-gold/20 text-left">
                 <p className="text-[11px] text-zinc-300 leading-relaxed">
-                  Google account connected. Please enter your mobile number and set a password to finalize your account.
+                  {fromGoogleLogin
+                    ? 'This Google account is verified but not registered yet. Enter your mobile number and set a password below to finish registration — no email OTP verification is needed.'
+                    : 'Google account connected. Enter your mobile number and set a password to finalize your account — no email OTP verification is needed.'}
                 </p>
               </div>
             )}
@@ -398,7 +425,8 @@ export const SignUpScreen: React.FC = () => {
                 label="Email Address"
                 type="email"
                 placeholder="e.g. ramesh@example.com"
-                disabled={Boolean(googleProfile)}
+                readOnly={Boolean(googleProfile)}
+                className={googleProfile ? 'opacity-75 cursor-not-allowed' : ''}
                 icon={<Mail className="w-4 h-4" />}
                 error={errors.email?.message}
                 {...register('email')}

@@ -14,6 +14,10 @@ export const LoginScreen: React.FC = () => {
   const [serverError, setServerError] = useState<string | null>(null);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isNotRegisteredError, setIsNotRegisteredError] = useState(false);
+  const [pendingGoogleSignup, setPendingGoogleSignup] = useState<{
+    googleProfile: any;
+    googleToken: { accessToken: string };
+  } | null>(null);
 
   const {
     register,
@@ -51,6 +55,22 @@ export const LoginScreen: React.FC = () => {
         navigate('/app/home');
       } catch (err: any) {
         if (err.data?.code === 'ACCOUNT_NOT_FOUND' || err.status === 404) {
+          const verifiedProfile = err.data?.googleProfile;
+          const googleToken = { accessToken: tokenResponse.access_token };
+
+          if (verifiedProfile) {
+            setPendingGoogleSignup({ googleProfile: verifiedProfile, googleToken });
+            // Redirect unregistered Google users directly to Sign Up with verified profile (no SMTP OTP needed)
+            navigate('/app/signup', {
+              state: {
+                googleProfile: verifiedProfile,
+                googleToken,
+                fromGoogleLogin: true,
+              },
+            });
+            return;
+          }
+
           setIsNotRegisteredError(true);
           setServerError(
             err.data?.error ||
@@ -100,7 +120,13 @@ export const LoginScreen: React.FC = () => {
             {isNotRegisteredError && (
               <button
                 type="button"
-                onClick={() => navigate('/app/signup')}
+                onClick={() =>
+                  navigate('/app/signup', {
+                    state: pendingGoogleSignup
+                      ? { ...pendingGoogleSignup, fromGoogleLogin: true }
+                      : undefined,
+                  })
+                }
                 className="self-start mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-akr-gold text-black font-semibold text-xs hover:bg-akr-gold-light transition-colors"
               >
                 <UserPlus className="w-3.5 h-3.5" />
