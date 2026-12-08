@@ -16,6 +16,10 @@ const {
   emitNotification,
 } = require('../services/socketService');
 const { calculatePlanOverdue, enrichPlanWithOverdue } = require('../services/overdueService');
+const {
+  DEFAULT_CONSENT_TEXT,
+  fetchTransUnionCibilReport,
+} = require('../services/satmatService');
 
 // Helper to log audit activity
 async function logActivity(adminUser, action, consumerId, consumerName, oldValue, newValue) {
@@ -675,6 +679,48 @@ router.get('/card-requests', async (req, res) => {
     return res.json(result);
   } catch (err) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+// Generate / Refresh Satmat TransUnion CIBIL Report for a Card Request (Admin-triggered)
+router.post('/card-requests/:id/generate-cibil', async (req, res) => {
+  try {
+    const cardReq = await CardRequest.findOne({ id: req.params.id });
+    if (!cardReq) {
+      return res.status(404).json({ error: 'Card request not found.' });
+    }
+
+    const report = await fetchTransUnionCibilReport({
+      fullName: cardReq.fullName,
+      mobileNo: cardReq.phone,
+      pan: cardReq.panNumber,
+      address: cardReq.address,
+      customerConsent: cardReq.customerConsent || DEFAULT_CONSENT_TEXT,
+    });
+
+    cardReq.cibilScore = report.score;
+    cardReq.cibilScoreBand = report.scoreBand;
+    cardReq.cibilMode = report.mode;
+    cardReq.cibilReferenceNumber = report.referenceNumber;
+    cardReq.cibilReport = report;
+    await cardReq.save();
+
+    await logActivity(
+      'Admin',
+      'CIBIL_REPORT_GENERATED',
+      cardReq.consumerId || 'applicant',
+      cardReq.fullName,
+      cardReq.cibilReferenceNumber,
+      `Score: ${report.score} (${report.mode})`
+    );
+
+    return res.json({
+      success: true,
+      cardRequest: cardReq,
+      cibilReport: report,
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to generate CIBIL report.' });
   }
 });
 

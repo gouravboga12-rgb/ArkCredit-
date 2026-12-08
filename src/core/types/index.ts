@@ -226,6 +226,62 @@ export interface PaymentResult {
 
 export type CardRequestStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
+export interface CibilTradeline {
+  id: string;
+  creditorName: string;
+  accountType: string;
+  accountNumber: string;
+  status: string;
+  sanctionedAmount: number;
+  currentBalance: number;
+  emiAmount: number;
+  amountPastDue: number;
+  interestRate?: string;
+  dateOpened?: string;
+  dateReported?: string;
+  paymentHistory?: Array<{ date: string; status: string }>;
+}
+
+export interface CibilInquiry {
+  id: string;
+  lenderName: string;
+  amount: number;
+  inquiryDate?: string;
+  controlNumber?: string;
+}
+
+export interface CibilReport {
+  provider: string;
+  mode: 'test' | 'live';
+  referenceNumber: string;
+  requestId?: string;
+  txnId?: string;
+  score: number;
+  scoreBand: string;
+  scoreName?: string;
+  populationRank?: string;
+  borrowerName?: string;
+  pan?: string;
+  mobile?: string;
+  fetchedAt: string;
+  summary: {
+    onTimePaymentHistory?: string;
+    creditCardUtilization?: string;
+    creditMix?: string;
+    oldestAccountMonths?: string;
+    totalInquiries?: number;
+    activeAccountsCount?: number;
+    totalAccountsCount?: number;
+    overdueAccountsCount?: number;
+    totalCurrentBalance?: number;
+    totalOverdueAmount?: number;
+  };
+  scoreFactors: string[];
+  tradelines: CibilTradeline[];
+  inquiries: CibilInquiry[];
+  rawResponse?: unknown;
+}
+
 export interface CardRequest {
   id: string;
   referenceNumber: string;
@@ -241,6 +297,14 @@ export interface CardRequest {
   panDocName?: string;
   panDocData?: string; // base64 preview or placeholder
   monthlyIncome?: number;
+  phoneOtpVerified?: boolean;
+  phoneOtpVerifiedAt?: string;
+  customerConsent?: string;
+  cibilScore?: number;
+  cibilScoreBand?: string;
+  cibilMode?: 'test' | 'live';
+  cibilReferenceNumber?: string;
+  cibilReport?: CibilReport;
   status: CardRequestStatus;
   adminRemarks?: string;
   creditLimitApproved?: number;

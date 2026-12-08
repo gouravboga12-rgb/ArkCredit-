@@ -19,6 +19,7 @@ import {
   DueStatus,
   CardRequest,
   CardRequestStatus,
+  CibilReport,
   GoogleCheckResponse,
   RegisteredUser,
 } from '../types';
@@ -274,6 +275,42 @@ export const consumerApi = {
   getMyCardRequests: () =>
     request<CardRequest[]>('/consumer/cards/my-requests', {}, 'consumer'),
 
+  sendCibilOtp: (data: { phone: string; email?: string; fullName?: string }) =>
+    request<{ success: boolean; mode: 'test' | 'live'; message: string; testOtp?: string }>(
+      '/consumer/cards/cibil-send-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+      'consumer'
+    ),
+
+  verifyCibilOtpAndFetch: (data: {
+    phone: string;
+    otp: string;
+    fullName: string;
+    panNumber: string;
+    address?: string;
+    customerConsent: string;
+  }) =>
+    request<{
+      verified: boolean;
+      cibilScore: number;
+      cibilScoreBand: string;
+      cibilMode: 'test' | 'live';
+      cibilReferenceNumber: string;
+      phoneOtpVerifiedAt: string;
+      customerConsent: string;
+      summaryPreview?: { onTimePaymentHistory?: string; activeAccountsCount?: number };
+    }>(
+      '/consumer/cards/cibil-verify-and-fetch',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+      'consumer'
+    ),
+
   submitCardRequest: (data: Omit<CardRequest, 'id' | 'referenceNumber' | 'status' | 'createdAt' | 'updatedAt'>) =>
     request<CardRequest>('/consumer/cards/apply', {
       method: 'POST',
@@ -498,6 +535,15 @@ export const adminApi = {
       {
         method: 'PUT',
         body: JSON.stringify(data),
+      },
+      'admin'
+    ),
+
+  generateCardRequestCibil: (id: string) =>
+    request<{ success: boolean; cardRequest: CardRequest; cibilReport: CibilReport }>(
+      `/admin/card-requests/${id}/generate-cibil`,
+      {
+        method: 'POST',
       },
       'admin'
     ),

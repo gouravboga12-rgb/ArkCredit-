@@ -31,6 +31,8 @@ import {
   AlertTriangle,
   Info,
   Lock,
+  Gauge,
+  Activity,
 } from 'lucide-react';
 import { adminApi } from '../../../core/api';
 import { CardRequest, CardRequestStatus, Consumer, DuesPlan } from '../../../core/types';
@@ -59,6 +61,8 @@ export const CardRequestsScreen: React.FC = () => {
   const [suspendingRequest, setSuspendingRequest] = useState<CardRequest | null>(null);
   const [reactivatingRequest, setReactivatingRequest] = useState<CardRequest | null>(null);
   const [editingLimitRequest, setEditingLimitRequest] = useState<CardRequest | null>(null);
+  const [cibilViewingRequest, setCibilViewingRequest] = useState<CardRequest | null>(null);
+  const [isGeneratingCibil, setIsGeneratingCibil] = useState(false);
   const [previewDocUrl, setPreviewDocUrl] = useState<{ name: string; url: string } | null>(null);
 
   // Approval / Suspend / Reactivate / Edit Limit Forms
@@ -79,6 +83,32 @@ export const CardRequestsScreen: React.FC = () => {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  const handleGenerateCibilReport = async (targetReq: CardRequest) => {
+    try {
+      setIsGeneratingCibil(true);
+      const res = await adminApi.generateCardRequestCibil(targetReq.id);
+      const updatedReq: CardRequest = {
+        ...targetReq,
+        ...res.cardRequest,
+        cibilReport: res.cibilReport,
+        cibilScore: res.cibilReport.score,
+        cibilScoreBand: res.cibilReport.scoreBand,
+        cibilMode: res.cibilReport.mode,
+        cibilReferenceNumber: res.cibilReport.referenceNumber,
+      };
+      setRequests((prev) => prev.map((item) => (item.id === targetReq.id ? updatedReq : item)));
+      setCibilViewingRequest(updatedReq);
+      if (viewingRequest?.id === targetReq.id) {
+        setViewingRequest(updatedReq);
+      }
+      showToast(`CIBIL Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
+    } catch (err: any) {
+      alert(err.message || 'Failed to generate CIBIL report');
+    } finally {
+      setIsGeneratingCibil(false);
+    }
   };
 
   const loadRequests = async (showSpinner = false) => {
@@ -640,6 +670,7 @@ export const CardRequestsScreen: React.FC = () => {
                   <th className="py-3 px-4">Card Requested</th>
                   <th className="py-3 px-4">PAN & Aadhaar</th>
                   <th className="py-3 px-4">Uploaded PAN</th>
+                  <th className="py-3 px-4">CIBIL Score</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Admin Actions</th>
                 </tr>
@@ -731,6 +762,42 @@ export const CardRequestsScreen: React.FC = () => {
                         )}
                       </td>
 
+                      {/* CIBIL Score Column */}
+                      <td className="py-3.5 px-4">
+                        {r.cibilScore ? (
+                          <button
+                            type="button"
+                            onClick={() => setCibilViewingRequest(r)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                              r.cibilScore >= 750
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                                : r.cibilScore >= 700
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-akr-gold hover:bg-amber-500/25'
+                                  : r.cibilScore >= 650
+                                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                                    : 'bg-red-500/15 border-red-500/40 text-red-300 hover:bg-red-500/25'
+                            }`}
+                            title="Click to inspect full CIBIL Credit Report"
+                          >
+                            <Gauge className="w-3.5 h-3.5" />
+                            <span>{r.cibilScore}</span>
+                            {r.cibilScoreBand && (
+                              <span className="text-[10px] font-normal opacity-80">• {r.cibilScoreBand}</span>
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setCibilViewingRequest(r)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 text-[11px] font-medium cursor-pointer"
+                            title="Open CIBIL Report panel"
+                          >
+                            <Gauge className="w-3 h-3 text-akr-gold" />
+                            <span>Check CIBIL</span>
+                          </button>
+                        )}
+                      </td>
+
                       {/* Status Badge */}
                       <td className="py-3.5 px-4">
                         {isPending && (
@@ -813,6 +880,16 @@ export const CardRequestsScreen: React.FC = () => {
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>View</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setCibilViewingRequest(r)}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                            title="View Full TransUnion CIBIL Report"
+                          >
+                            <Gauge className="w-3.5 h-3.5" />
+                            <span>CIBIL Report</span>
                           </button>
 
                           {(isApproved || isSuspended) && (
@@ -1022,6 +1099,15 @@ export const CardRequestsScreen: React.FC = () => {
                       <span>Details</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => setCibilViewingRequest(r)}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Gauge className="w-3.5 h-3.5" />
+                      <span>{r.cibilScore ? `CIBIL: ${r.cibilScore}` : 'CIBIL'}</span>
+                    </button>
+
                     {(isApproved || isSuspended) && (
                       <button
                         type="button"
@@ -1212,6 +1298,47 @@ export const CardRequestsScreen: React.FC = () => {
                   <span className="text-zinc-500">No document attached</span>
                 )}
               </div>
+            </div>
+
+            {/* CIBIL & Mobile OTP Verification Summary Strip */}
+            <div className="p-3.5 rounded-xl bg-[#18181D] border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 font-bold block">
+                  TransUnion CIBIL Credit Assessment
+                </span>
+                {viewingRequest.cibilScore ? (
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="text-lg font-serif font-extrabold text-white">
+                      {viewingRequest.cibilScore} / 900
+                    </span>
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
+                      {viewingRequest.cibilScoreBand || 'Checked'}
+                    </span>
+                    {viewingRequest.phoneOtpVerified && (
+                      <span className="text-[10px] text-emerald-400 font-semibold">
+                        ✓ Mobile OTP Verified
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-zinc-400 text-xs block mt-1">
+                    No CIBIL report generated for this application yet.
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const r = viewingRequest;
+                  setViewingRequest(null);
+                  setCibilViewingRequest(r);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Gauge className="w-4 h-4" />
+                <span>{viewingRequest.cibilReport ? 'Open Full CIBIL Report' : 'Generate CIBIL Report'}</span>
+              </button>
             </div>
 
             {/* Admin Remarks / Decision History */}
@@ -1903,6 +2030,318 @@ export const CardRequestsScreen: React.FC = () => {
           </Modal>
         );
       })()}
+
+      {/* Full TransUnion CIBIL Report Viewer Modal */}
+      {cibilViewingRequest && (
+        <Modal
+          isOpen={!!cibilViewingRequest}
+          onClose={() => setCibilViewingRequest(null)}
+          title={`TransUnion CIBIL Report: ${cibilViewingRequest.fullName}`}
+          maxWidth="2xl"
+        >
+          {(() => {
+            const report = cibilViewingRequest.cibilReport;
+            const score = report?.score ?? cibilViewingRequest.cibilScore ?? 0;
+            const band = report?.scoreBand ?? cibilViewingRequest.cibilScoreBand ?? 'Not Generated';
+            const mode = report?.mode ?? cibilViewingRequest.cibilMode ?? 'test';
+            const isPendingReq = cibilViewingRequest.status === 'pending';
+
+            const scoreColorClass =
+              score >= 750
+                ? 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10'
+                : score >= 700
+                  ? 'text-akr-gold border-amber-500/40 bg-amber-500/10'
+                  : score >= 650
+                    ? 'text-amber-300 border-amber-500/30 bg-amber-500/10'
+                    : 'text-red-400 border-red-500/40 bg-red-500/10';
+
+            return (
+              <div className="space-y-4 text-left text-xs">
+                {/* Top Identity & Mode Banner */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-[#18181D] border border-zinc-800">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-white text-sm">{cibilViewingRequest.fullName}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
+                        {mode === 'live' ? 'Live Satmat Bureau' : 'Satmat PDF v7.2 Test Case'}
+                      </span>
+                      {cibilViewingRequest.phoneOtpVerified && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                          ✓ Phone OTP Verified
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-mono text-zinc-400">
+                      PAN: <strong className="text-zinc-200">{cibilViewingRequest.panNumber}</strong> • Mobile:{' '}
+                      <strong className="text-zinc-200">{cibilViewingRequest.phone}</strong> • App Ref:{' '}
+                      <strong className="text-akr-gold">{cibilViewingRequest.referenceNumber}</strong>
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
+                    disabled={isGeneratingCibil}
+                    className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-akr-gold font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingCibil ? 'animate-spin' : ''}`} />
+                    <span>{isGeneratingCibil ? 'Generating...' : report ? 'Refresh CIBIL' : 'Generate CIBIL Report'}</span>
+                  </button>
+                </div>
+
+                {!report ? (
+                  <div className="p-6 rounded-xl bg-[#141418] border border-zinc-800 text-center space-y-3">
+                    <Gauge className="w-10 h-10 text-akr-gold mx-auto opacity-80" />
+                    <div>
+                      <h4 className="text-sm font-bold text-white">No CIBIL Credit Report Generated Yet</h4>
+                      <p className="text-xs text-zinc-400 mt-1 max-w-md mx-auto">
+                        This application was submitted before CIBIL integration or has no bureau report attached. Click below to generate the Satmat TransUnion CIBIL test-case report now.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
+                      disabled={isGeneratingCibil}
+                      className="px-4 py-2 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light cursor-pointer disabled:opacity-50"
+                    >
+                      {isGeneratingCibil ? 'Generating CIBIL Report...' : 'Generate Satmat Test CIBIL Report'}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* CIBIL Score & Summary Metrics */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className={`p-4 rounded-xl border flex flex-col justify-between ${scoreColorClass}`}>
+                        <span className="text-[10px] uppercase font-bold tracking-wider opacity-90">
+                          {report.scoreName || 'CIBILTransUnionScore3'}
+                        </span>
+                        <div className="my-2 flex items-baseline gap-2">
+                          <span className="text-4xl font-serif font-extrabold text-white">{score}</span>
+                          <span className="text-xs text-zinc-300 font-mono">/ 900</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] pt-2 border-t border-white/10">
+                          <span className="font-bold uppercase">{band}</span>
+                          {report.populationRank && (
+                            <span className="font-mono opacity-80">Rank Top {report.populationRank}%</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                          <span className="text-[10px] uppercase text-zinc-500 block">On-Time Payments</span>
+                          <span className="text-base font-bold text-emerald-400 font-mono">
+                            {report.summary?.onTimePaymentHistory || 'N/A'}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                          <span className="text-[10px] uppercase text-zinc-500 block">Card Utilization</span>
+                          <span className="text-base font-bold text-akr-gold font-mono">
+                            {report.summary?.creditCardUtilization || 'N/A'}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                          <span className="text-[10px] uppercase text-zinc-500 block">Active Accounts</span>
+                          <span className="text-base font-bold text-white font-mono">
+                            {report.summary?.activeAccountsCount ?? 0} / {report.summary?.totalAccountsCount ?? 0}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                          <span className="text-[10px] uppercase text-zinc-500 block">Current Balance</span>
+                          <span className="text-base font-bold text-white font-mono">
+                            {formatCurrency(report.summary?.totalCurrentBalance || 0)}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                          <span className="text-[10px] uppercase text-zinc-500 block">Total Overdue</span>
+                          <span
+                            className={`text-base font-bold font-mono ${
+                              (report.summary?.totalOverdueAmount || 0) > 0 ? 'text-red-400' : 'text-emerald-400'
+                            }`}
+                          >
+                            {formatCurrency(report.summary?.totalOverdueAmount || 0)}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
+                          <span className="text-[10px] uppercase text-zinc-500 block">Credit Inquiries</span>
+                          <span className="text-base font-bold text-zinc-200 font-mono">
+                            {report.summary?.totalInquiries ?? 0} ({report.summary?.oldestAccountMonths || 0} mo)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Score Factors */}
+                    {Array.isArray(report.scoreFactors) && report.scoreFactors.length > 0 && (
+                      <div className="p-3.5 rounded-xl bg-[#141418] border border-zinc-800 space-y-1.5">
+                        <h5 className="text-[10px] uppercase font-bold tracking-wider text-akr-gold flex items-center gap-1.5">
+                          <Activity className="w-3.5 h-3.5" />
+                          <span>Key Bureau Score Factors</span>
+                        </h5>
+                        <ul className="space-y-1 text-zinc-300 text-[11px] list-disc pl-4">
+                          {report.scoreFactors.map((factor, idx) => (
+                            <li key={idx}>{factor}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Loan & Credit Card Tradelines */}
+                    <div className="space-y-2">
+                      <h5 className="text-[10px] uppercase font-bold tracking-wider text-zinc-400">
+                        Credit Accounts & Repayment History ({report.tradelines?.length || 0})
+                      </h5>
+                      <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-[#141418]">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-zinc-800 text-[10px] uppercase text-zinc-500 bg-[#18181D]">
+                              <th className="py-2 px-3">Institution & Account</th>
+                              <th className="py-2 px-3">Type</th>
+                              <th className="py-2 px-3">Sanctioned / Limit</th>
+                              <th className="py-2 px-3">Balance</th>
+                              <th className="py-2 px-3">EMI</th>
+                              <th className="py-2 px-3">Past Due</th>
+                              <th className="py-2 px-3">Recent DPD</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-800/70 font-mono text-[11px]">
+                            {(report.tradelines || []).map((tl) => (
+                              <tr key={tl.id}>
+                                <td className="py-2.5 px-3 font-sans">
+                                  <span className="font-bold text-white block">{tl.creditorName}</span>
+                                  <span className="text-[10px] font-mono text-zinc-400">
+                                    {tl.accountNumber} • {tl.status}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 font-sans text-zinc-300">{tl.accountType}</td>
+                                <td className="py-2.5 px-3 text-zinc-300">{formatCurrency(tl.sanctionedAmount || 0)}</td>
+                                <td className="py-2.5 px-3 text-white font-semibold">
+                                  {formatCurrency(tl.currentBalance || 0)}
+                                </td>
+                                <td className="py-2.5 px-3 text-zinc-300">
+                                  {tl.emiAmount ? formatCurrency(tl.emiAmount) : '—'}
+                                </td>
+                                <td
+                                  className={`py-2.5 px-3 font-bold ${
+                                    tl.amountPastDue > 0 ? 'text-red-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {formatCurrency(tl.amountPastDue || 0)}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="flex flex-wrap gap-1">
+                                    {(tl.paymentHistory || []).slice(0, 4).map((m, idx) => (
+                                      <span
+                                        key={idx}
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                          Number(m.status) > 0
+                                            ? 'bg-red-500/20 text-red-300 border border-red-500/30'
+                                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
+                                        }`}
+                                        title={m.date}
+                                      >
+                                        {Number(m.status) > 0 ? `${m.status}d` : '000'}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Recent Credit Inquiries */}
+                    {Array.isArray(report.inquiries) && report.inquiries.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h5 className="text-[10px] uppercase font-bold tracking-wider text-zinc-400">
+                          Recent Bureau Inquiries ({report.inquiries.length})
+                        </h5>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {report.inquiries.map((inq) => (
+                            <div
+                              key={inq.id}
+                              className="p-2.5 rounded-xl bg-[#18181D] border border-zinc-800 flex items-center justify-between"
+                            >
+                              <div>
+                                <span className="font-bold text-white block">{inq.lenderName}</span>
+                                <span className="text-[10px] font-mono text-zinc-400">
+                                  {inq.inquiryDate || 'Recent'} • Ctrl #{inq.controlNumber || 'N/A'}
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-akr-gold">
+                                {formatCurrency(inq.amount || 0)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Audit & Consent Footer */}
+                    <div className="p-2.5 rounded-xl bg-zinc-900/80 border border-zinc-800 text-[10px] text-zinc-400 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Bureau Ref: <strong className="font-mono text-zinc-200">{report.referenceNumber}</strong>
+                      </span>
+                      <span>
+                        Consent: <span className="italic text-zinc-300">{cibilViewingRequest.customerConsent || 'Authorized'}</span>
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {/* Direct Admin Underwriting Decision Footer */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() => setCibilViewingRequest(null)}
+                    className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-semibold cursor-pointer"
+                  >
+                    Close Report
+                  </button>
+
+                  {isPendingReq && (
+                    <div className="flex items-center gap-2 justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = cibilViewingRequest;
+                          setCibilViewingRequest(null);
+                          setRejectingRequest(target);
+                          setAdminRemarks(
+                            `Rejected after CIBIL credit assessment (Score: ${score || 'N/A'} / 900).`
+                          );
+                        }}
+                        className="px-4 py-2 rounded-xl bg-red-950/70 hover:bg-red-900 text-red-200 font-bold border border-red-800/70 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                        <span>Reject Card</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = cibilViewingRequest;
+                          setCibilViewingRequest(null);
+                          setApprovingRequest(target);
+                          setCreditLimit(score >= 750 ? 150000 : score >= 700 ? 100000 : 50000);
+                          setAdminRemarks(
+                            `Approved after CIBIL review (Score: ${score || 'N/A'} / 900 - ${band}) & KYC verification.`
+                          );
+                        }}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Accept & Initiate Card</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </Modal>
+      )}
 
       {/* Document Preview Modal */}
       {previewDocUrl && (

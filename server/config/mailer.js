@@ -25,14 +25,23 @@ function generateOtp() {
 
 async function sendOtpEmail({ to, otp, purpose = 'signup', name = 'Customer' }) {
   const isSignUp = purpose === 'signup';
+  const isCibil = purpose === 'cibil_check';
   const subject = isSignUp
     ? `[AKR CREDIT CAPITAL] Verification Code: ${otp} for Registration`
-    : `[AKR CREDIT CAPITAL] Verification Code: ${otp} for Password Reset`;
+    : isCibil
+      ? `[AKR CREDIT CAPITAL] CIBIL & Card Verification OTP: ${otp}`
+      : `[AKR CREDIT CAPITAL] Verification Code: ${otp} for Password Reset`;
 
-  const headerTitle = isSignUp ? 'Welcome to AKR Credit Capital' : 'Password Reset Request';
+  const headerTitle = isSignUp
+    ? 'Welcome to AKR Credit Capital'
+    : isCibil
+      ? 'Card Application & CIBIL Verification'
+      : 'Password Reset Request';
   const messageBody = isSignUp
     ? 'Thank you for choosing AKR Credit Capital. Please use the following 6-digit verification code to complete your account registration.'
-    : 'We received a request to reset your AKR Credit Capital account password. Please use the following 6-digit verification code to proceed.';
+    : isCibil
+      ? 'Please use the following 6-digit verification code to confirm your mobile consent and initiate your CIBIL credit score check for your AKR Credit Card application.'
+      : 'We received a request to reset your AKR Credit Capital account password. Please use the following 6-digit verification code to proceed.';
 
   const html = `
     <!DOCTYPE html>

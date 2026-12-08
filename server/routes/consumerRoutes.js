@@ -7,6 +7,7 @@ const DuesPlan = require('../models/DuesPlan');
 const Payment = require('../models/Payment');
 const CardType = require('../models/CardType');
 const CardRequest = require('../models/CardRequest');
+const CibilCache = require('../models/CibilCache');
 const AppNotification = require('../models/AppNotification');
 const ActivityLog = require('../models/ActivityLog');
 const {
@@ -18,6 +19,10 @@ const {
 const { createRazorpayOrder, verifyRazorpaySignature, RAZORPAY_KEY_ID } = require('../config/razorpay');
 const { generateOtp, sendOtpEmail } = require('../config/mailer');
 const { calculatePlanOverdue, enrichPlanWithOverdue } = require('../services/overdueService');
+const {
+  DEFAULT_CONSENT_TEXT,
+  fetchTransUnionCibilReport,
+} = require('../services/satmatService');
 
 function maskEmail(email) {
   if (!email || !email.includes('@')) return email;
@@ -1120,6 +1125,138 @@ router.get('/cards', async (req, res) => {
   return res.json(cards);
 });
 
+// Send Phone OTP for CIBIL score verification during Card Application
+router.post('/cards/cibil-send-otp', async (req, res) => {
+  try {
+    const consumerId = getConsumerId(req);
+    const { phone, email, fullName } = req.body;
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+
+    if (cleanPhone.length !== 10) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number for CIBIL OTP verification.' });
+    }
+
+    const otp = generateOtp();
+    const key = `cibil:${cleanPhone}`;
+    await OtpToken.deleteMany({ email: key, purpose: 'cibil_check' });
+    await OtpToken.create({
+      email: key,
+      otp,
+      purpose: 'cibil_check',
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    const consumer = consumerId ? await Consumer.findOne({ id: consumerId }) : null;
+    const targetEmail = (email || consumer?.email || '').trim();
+    let emailSent = false;
+
+    if (targetEmail && targetEmail.includes('@') && process.env.SMTP_PASSWORD) {
+      try {
+        await sendOtpEmail({
+          to: targetEmail,
+          otp,
+          purpose: 'cibil_check',
+          name: fullName || consumer?.name || 'Customer',
+        });
+        emailSent = true;
+      } catch (mailErr) {
+        console.warn('CIBIL OTP email fallback failed (continuing):', mailErr.message);
+      }
+    }
+
+    const mode = (process.env.SATMAT_MODE || 'test').toLowerCase() === 'live' ? 'live' : 'test';
+    const maskPhone = `${cleanPhone.slice(0, 2)}XXXXXX${cleanPhone.slice(-2)}`;
+
+    return res.json({
+      success: true,
+      mode,
+      message: emailSent
+        ? `6-digit verification OTP generated for +91 ${maskPhone} (also sent to ${maskEmail(targetEmail)}).`
+        : `6-digit verification OTP sent to +91 ${maskPhone}.`,
+      ...(mode === 'test' || !emailSent ? { testOtp: otp } : {}),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Verify Phone OTP & Fetch Satmat TransUnion CIBIL Report (returns score to consumer, caches full report for Admin)
+router.post('/cards/cibil-verify-and-fetch', async (req, res) => {
+  try {
+    const consumerId = getConsumerId(req);
+    const { phone, otp, fullName, panNumber, address, customerConsent } = req.body;
+
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+    const cleanOtp = String(otp || '').trim();
+    const cleanPan = String(panNumber || '').trim().toUpperCase();
+
+    if (cleanPhone.length !== 10) {
+      return res.status(400).json({ error: 'Valid 10-digit mobile number is required.' });
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ error: 'Please enter the 6-digit OTP.' });
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) {
+      return res.status(400).json({ error: 'Valid 10-character PAN number is required for CIBIL check.' });
+    }
+
+    const tokenRecord = await OtpToken.findOne({
+      email: `cibil:${cleanPhone}`,
+      otp: cleanOtp,
+      purpose: 'cibil_check',
+    });
+
+    if (!tokenRecord) {
+      return res.status(400).json({ error: 'Invalid or expired OTP. Please request a new verification code.' });
+    }
+
+    tokenRecord.verified = true;
+    await tokenRecord.save();
+
+    const consentText = String(customerConsent || '').trim() || DEFAULT_CONSENT_TEXT;
+
+    const fullReport = await fetchTransUnionCibilReport({
+      fullName: fullName || 'Applicant',
+      mobileNo: cleanPhone,
+      pan: cleanPan,
+      address,
+      customerConsent: consentText,
+    });
+
+    await CibilCache.findOneAndUpdate(
+      { referenceNumber: fullReport.referenceNumber },
+      {
+        referenceNumber: fullReport.referenceNumber,
+        consumerId: consumerId || null,
+        phone: cleanPhone,
+        pan: cleanPan,
+        report: fullReport,
+        expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+      },
+      { upsert: true, new: true }
+    );
+
+    const verifiedAt = new Date().toISOString();
+
+    return res.json({
+      verified: true,
+      cibilScore: fullReport.score,
+      cibilScoreBand: fullReport.scoreBand,
+      cibilMode: fullReport.mode,
+      cibilReferenceNumber: fullReport.referenceNumber,
+      phoneOtpVerifiedAt: verifiedAt,
+      customerConsent: consentText,
+      summaryPreview: {
+        onTimePaymentHistory: fullReport.summary?.onTimePaymentHistory,
+        activeAccountsCount: fullReport.summary?.activeAccountsCount,
+      },
+    });
+  } catch (err) {
+    console.error('CIBIL verify/fetch error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to generate CIBIL report' });
+  }
+});
+
 router.post('/cards/apply', async (req, res) => {
   try {
     const consumerId = getConsumerId(req);
@@ -1127,13 +1264,48 @@ router.post('/cards/apply', async (req, res) => {
     const refNum = `CR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const targetConsumerId = consumerId || req.body.consumerId;
 
+    let cachedCibil = null;
+    if (req.body.cibilReferenceNumber) {
+      cachedCibil = await CibilCache.findOne({ referenceNumber: req.body.cibilReferenceNumber });
+    }
+
+    // Remove any client-injected raw report; trust server CibilCache record
+    const { cibilReport: _ignoredReport, ...safeBody } = req.body;
+
+    let resolvedReport = cachedCibil?.report || null;
+    if (!resolvedReport && safeBody.phone && safeBody.panNumber) {
+      try {
+        resolvedReport = await fetchTransUnionCibilReport({
+          fullName: safeBody.fullName,
+          mobileNo: safeBody.phone,
+          pan: safeBody.panNumber,
+          address: safeBody.address,
+          customerConsent: safeBody.customerConsent || DEFAULT_CONSENT_TEXT,
+        });
+      } catch (cibilErr) {
+        console.warn('Fallback CIBIL generation on apply skipped:', cibilErr.message);
+      }
+    }
+
     const cardRequest = await CardRequest.create({
-      ...req.body,
+      ...safeBody,
       id,
       referenceNumber: refNum,
       consumerId: targetConsumerId,
+      phoneOtpVerified: Boolean(safeBody.phoneOtpVerified || cachedCibil),
+      phoneOtpVerifiedAt: safeBody.phoneOtpVerifiedAt || (cachedCibil ? new Date().toISOString() : undefined),
+      customerConsent: safeBody.customerConsent || DEFAULT_CONSENT_TEXT,
+      cibilScore: resolvedReport?.score ?? safeBody.cibilScore,
+      cibilScoreBand: resolvedReport?.scoreBand ?? safeBody.cibilScoreBand,
+      cibilMode: resolvedReport?.mode ?? safeBody.cibilMode ?? 'test',
+      cibilReferenceNumber: resolvedReport?.referenceNumber ?? safeBody.cibilReferenceNumber,
+      ...(resolvedReport ? { cibilReport: resolvedReport } : {}),
       status: 'pending',
     });
+
+    if (cachedCibil) {
+      await CibilCache.deleteOne({ _id: cachedCibil._id }).catch(() => {});
+    }
 
     if (targetConsumerId) {
       await Consumer.updateOne(
@@ -1162,7 +1334,9 @@ router.post('/cards/apply', async (req, res) => {
       });
     }
 
-    return res.status(201).json(cardRequest);
+    const responseObj = cardRequest.toObject ? cardRequest.toObject() : { ...cardRequest };
+    delete responseObj.cibilReport; // Full report is admin-only; consumer receives cibilScore & cibilScoreBand
+    return res.status(201).json(responseObj);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -1179,7 +1353,7 @@ router.get('/cards/my-requests', async (req, res) => {
         ...(consumer ? [{ phone: consumer.mobile }, { email: consumer.email }] : [])
       ]
     };
-    const requests = await CardRequest.find(filter).sort({ createdAt: -1 });
+    const requests = await CardRequest.find(filter).select('-cibilReport').sort({ createdAt: -1 });
     return res.json(requests);
   } catch (err) {
     return res.status(500).json({ error: err.message });
