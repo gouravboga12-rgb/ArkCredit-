@@ -504,7 +504,13 @@ export const adminApi = {
     ),
 
   generateCardRequestCibil: (id: string) =>
-    request<{ success: boolean; cardRequest: CardRequest; cibilReport: CibilReport }>(
+    request<{
+      success: boolean;
+      noRecord?: boolean;
+      message?: string;
+      cardRequest: CardRequest;
+      cibilReport?: CibilReport;
+    }>(
       `/admin/card-requests/${id}/generate-cibil`,
       {
         method: 'POST',

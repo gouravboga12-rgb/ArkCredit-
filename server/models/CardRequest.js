@@ -22,6 +22,8 @@ const cardRequestSchema = new mongoose.Schema(
     cibilScore: { type: Number },
     cibilScoreBand: { type: String },
     cibilMode: { type: String, enum: ['test', 'live'], default: 'test' },
+    cibilStatus: { type: String, enum: ['pending', 'verified', 'no_record', 'error'], default: 'pending' },
+    cibilErrorMessage: { type: String },
     cibilReferenceNumber: { type: String },
     cibilReport: { type: mongoose.Schema.Types.Mixed },
     status: { type: String, enum: ['pending', 'approved', 'rejected', 'suspended'], default: 'pending' },

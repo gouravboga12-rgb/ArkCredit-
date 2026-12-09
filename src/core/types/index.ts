@@ -303,6 +303,8 @@ export interface CardRequest {
   cibilScore?: number;
   cibilScoreBand?: string;
   cibilMode?: 'test' | 'live';
+  cibilStatus?: 'pending' | 'verified' | 'no_record' | 'error';
+  cibilErrorMessage?: string;
   cibilReferenceNumber?: string;
   cibilReport?: CibilReport;
   status: CardRequestStatus;

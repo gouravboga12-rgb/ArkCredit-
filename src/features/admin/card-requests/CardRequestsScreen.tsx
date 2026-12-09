@@ -93,18 +93,26 @@ export const CardRequestsScreen: React.FC = () => {
       const updatedReq: CardRequest = {
         ...targetReq,
         ...res.cardRequest,
-        cibilReport: res.cibilReport,
-        cibilScore: res.cibilReport.score,
-        cibilScoreBand: res.cibilReport.scoreBand,
-        cibilMode: res.cibilReport.mode,
-        cibilReferenceNumber: res.cibilReport.referenceNumber,
+        ...(res.cibilReport
+          ? {
+              cibilReport: res.cibilReport,
+              cibilScore: res.cibilReport.score,
+              cibilScoreBand: res.cibilReport.scoreBand,
+              cibilMode: res.cibilReport.mode,
+              cibilReferenceNumber: res.cibilReport.referenceNumber,
+            }
+          : {}),
       };
       setRequests((prev) => prev.map((item) => (item.id === targetReq.id ? updatedReq : item)));
       setCibilViewingRequest(updatedReq);
       if (viewingRequest?.id === targetReq.id) {
         setViewingRequest(updatedReq);
       }
-      showToast(`CIBIL Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
+      if (res.noRecord || !res.success) {
+        showToast(res.message || 'No bureau record found for these applicant inputs.');
+      } else if (res.cibilReport) {
+        showToast(`CIBIL Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
+      }
     } catch (err: any) {
       alert(err.message || 'Failed to generate CIBIL report');
     } finally {
@@ -785,6 +793,26 @@ export const CardRequestsScreen: React.FC = () => {
                             {r.cibilScoreBand && (
                               <span className="text-[10px] font-normal opacity-80">• {r.cibilScoreBand}</span>
                             )}
+                          </button>
+                        ) : r.cibilStatus === 'no_record' ? (
+                          <button
+                            type="button"
+                            onClick={() => setCibilViewingRequest(r)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[11px] font-medium cursor-pointer"
+                            title={r.cibilErrorMessage || 'No Bureau Record Found'}
+                          >
+                            <AlertCircle className="w-3 h-3" />
+                            <span>No Record</span>
+                          </button>
+                        ) : r.cibilStatus === 'error' ? (
+                          <button
+                            type="button"
+                            onClick={() => setCibilViewingRequest(r)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-[11px] font-medium cursor-pointer"
+                            title={r.cibilErrorMessage || 'CIBIL check error'}
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>Retry CIBIL</span>
                           </button>
                         ) : (
                           <button
@@ -2130,9 +2158,17 @@ export const CardRequestsScreen: React.FC = () => {
                   <div className="p-6 rounded-xl bg-[#141418] border border-zinc-800 text-center space-y-3">
                     <Gauge className="w-10 h-10 text-akr-gold mx-auto opacity-80" />
                     <div>
-                      <h4 className="text-sm font-bold text-white">No CIBIL Credit Report Generated Yet</h4>
+                      <h4 className="text-sm font-bold text-white">
+                        {cibilViewingRequest.cibilStatus === 'no_record'
+                          ? 'No Bureau Record Found (New-to-Credit / Mismatch)'
+                          : cibilViewingRequest.cibilStatus === 'error'
+                            ? 'CIBIL Fetch Failed'
+                            : 'No CIBIL Credit Report Generated Yet'}
+                      </h4>
                       <p className="text-xs text-zinc-400 mt-1 max-w-md mx-auto">
-                        This application was submitted before CIBIL integration or has no bureau report attached. Click below to generate the Satmat TransUnion CIBIL test-case report now.
+                        {cibilViewingRequest.cibilErrorMessage
+                          ? cibilViewingRequest.cibilErrorMessage
+                          : 'This application was submitted before CIBIL integration or has no bureau report attached. Click below to run the TransUnion CIBIL check now.'}
                       </p>
                     </div>
                     <button
@@ -2141,7 +2177,7 @@ export const CardRequestsScreen: React.FC = () => {
                       disabled={isGeneratingCibil}
                       className="px-4 py-2 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light cursor-pointer disabled:opacity-50"
                     >
-                      {isGeneratingCibil ? 'Generating CIBIL Report...' : 'Generate Satmat Test CIBIL Report'}
+                      {isGeneratingCibil ? 'Generating CIBIL Report...' : 'Generate TransUnion CIBIL Report'}
                     </button>
                   </div>
                 ) : (

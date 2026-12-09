@@ -503,11 +503,16 @@ async function fetchTransUnionCibilReport({
 
   if (!response.ok || responseData.status === false) {
     const errMsg =
-      responseData?.message ||
       responseData?.data?.message ||
+      responseData?.message ||
       `Satmat CIBIL API failed with HTTP ${response.status}`;
+    const isNoRecord =
+      responseData?.data?.code === 7 ||
+      responseData?.data?.result_code === 103 ||
+      /no\s*(bureau\s*)?record\s*found/i.test(String(errMsg));
     const err = new Error(errMsg);
     err.status = response.status;
+    err.isNoRecord = isNoRecord;
     err.satmatResponse = responseData;
     throw err;
   }

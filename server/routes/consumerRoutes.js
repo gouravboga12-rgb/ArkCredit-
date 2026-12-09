@@ -1137,11 +1137,15 @@ router.post('/cards/apply', async (req, res) => {
       cibilScore: _ignoredScore,
       cibilScoreBand: _ignoredBand,
       cibilMode: _ignoredMode,
+      cibilStatus: _ignoredStatus,
+      cibilErrorMessage: _ignoredErr,
       cibilReferenceNumber: _ignoredRef,
       ...safeBody
     } = req.body;
 
     let resolvedReport = null;
+    let cibilStatus = 'pending';
+    let cibilErrorMessage = undefined;
     if (safeBody.phone && safeBody.panNumber) {
       try {
         resolvedReport = await fetchTransUnionCibilReport({
@@ -1151,8 +1155,11 @@ router.post('/cards/apply', async (req, res) => {
           address: safeBody.address,
           customerConsent: safeBody.customerConsent || DEFAULT_CONSENT_TEXT,
         });
+        cibilStatus = 'verified';
       } catch (cibilErr) {
-        console.warn('Silent CIBIL generation on apply skipped:', cibilErr.message);
+        cibilStatus = cibilErr.isNoRecord ? 'no_record' : 'error';
+        cibilErrorMessage = cibilErr.message;
+        console.warn('Silent CIBIL generation on apply:', cibilStatus, cibilErr.message);
       }
     }
 
@@ -1164,7 +1171,9 @@ router.post('/cards/apply', async (req, res) => {
       customerConsent: safeBody.customerConsent || DEFAULT_CONSENT_TEXT,
       cibilScore: resolvedReport?.score,
       cibilScoreBand: resolvedReport?.scoreBand,
-      cibilMode: resolvedReport?.mode ?? 'test',
+      cibilMode: resolvedReport?.mode ?? ((process.env.SATMAT_MODE || 'test').toLowerCase() === 'live' ? 'live' : 'test'),
+      cibilStatus,
+      ...(cibilErrorMessage ? { cibilErrorMessage } : {}),
       cibilReferenceNumber: resolvedReport?.referenceNumber,
       ...(resolvedReport ? { cibilReport: resolvedReport } : {}),
       status: 'pending',
@@ -1203,6 +1212,8 @@ router.post('/cards/apply', async (req, res) => {
     delete responseObj.cibilScore;
     delete responseObj.cibilScoreBand;
     delete responseObj.cibilMode;
+    delete responseObj.cibilStatus;
+    delete responseObj.cibilErrorMessage;
     delete responseObj.cibilReferenceNumber;
     return res.status(201).json(responseObj);
   } catch (err) {
@@ -1222,7 +1233,7 @@ router.get('/cards/my-requests', async (req, res) => {
       ]
     };
     const requests = await CardRequest.find(filter)
-      .select('-cibilReport -cibilScore -cibilScoreBand -cibilMode -cibilReferenceNumber')
+      .select('-cibilReport -cibilScore -cibilScoreBand -cibilMode -cibilStatus -cibilErrorMessage -cibilReferenceNumber')
       .sort({ createdAt: -1 });
     return res.json(requests);
   } catch (err) {

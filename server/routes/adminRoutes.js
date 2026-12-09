@@ -690,37 +690,58 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
       return res.status(404).json({ error: 'Card request not found.' });
     }
 
-    const report = await fetchTransUnionCibilReport({
-      fullName: cardReq.fullName,
-      mobileNo: cardReq.phone,
-      pan: cardReq.panNumber,
-      address: cardReq.address,
-      customerConsent: cardReq.customerConsent || DEFAULT_CONSENT_TEXT,
-    });
+    try {
+      const report = await fetchTransUnionCibilReport({
+        fullName: cardReq.fullName,
+        mobileNo: cardReq.phone,
+        pan: cardReq.panNumber,
+        address: cardReq.address,
+        customerConsent: cardReq.customerConsent || DEFAULT_CONSENT_TEXT,
+      });
 
-    cardReq.cibilScore = report.score;
-    cardReq.cibilScoreBand = report.scoreBand;
-    cardReq.cibilMode = report.mode;
-    cardReq.cibilReferenceNumber = report.referenceNumber;
-    cardReq.cibilReport = report;
-    await cardReq.save();
+      cardReq.cibilScore = report.score;
+      cardReq.cibilScoreBand = report.scoreBand;
+      cardReq.cibilMode = report.mode;
+      cardReq.cibilStatus = 'verified';
+      cardReq.cibilErrorMessage = undefined;
+      cardReq.cibilReferenceNumber = report.referenceNumber;
+      cardReq.cibilReport = report;
+      await cardReq.save();
 
-    await logActivity(
-      'Admin',
-      'CIBIL_REPORT_GENERATED',
-      cardReq.consumerId || 'applicant',
-      cardReq.fullName,
-      cardReq.cibilReferenceNumber,
-      `Score: ${report.score} (${report.mode})`
-    );
+      await logActivity(
+        'Admin',
+        'CIBIL_REPORT_GENERATED',
+        cardReq.consumerId || 'applicant',
+        cardReq.fullName,
+        cardReq.cibilReferenceNumber,
+        `Score: ${report.score} (${report.mode})`
+      );
 
-    return res.json({
-      success: true,
-      cardRequest: cardReq,
-      cibilReport: report,
-    });
+      return res.json({
+        success: true,
+        cardRequest: cardReq,
+        cibilReport: report,
+      });
+    } catch (cibilErr) {
+      cardReq.cibilStatus = cibilErr.isNoRecord ? 'no_record' : 'error';
+      cardReq.cibilErrorMessage = cibilErr.message || 'CIBIL check failed';
+      await cardReq.save();
+
+      if (cibilErr.isNoRecord) {
+        return res.json({
+          success: false,
+          noRecord: true,
+          message: cardReq.cibilErrorMessage,
+          cardRequest: cardReq,
+        });
+      }
+      return res.status(cibilErr.status || 502).json({
+        error: cardReq.cibilErrorMessage,
+        cardRequest: cardReq,
+      });
+    }
   } catch (err) {
-    return res.status(err.status || 500).json({ error: err.message || 'Failed to generate CIBIL report.' });
+    return res.status(500).json({ error: err.message || 'Failed to generate CIBIL report.' });
   }
 });
 

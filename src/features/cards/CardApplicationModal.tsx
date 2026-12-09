@@ -83,8 +83,9 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
     setError(null);
 
     // Validations
-    if (!fullName.trim() || fullName.trim().length < 2) {
-      setError('Please provide your full legal name as per PAN card.');
+    const nameParts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (nameParts.length < 2 || fullName.trim().length < 3) {
+      setError('Please enter both First Name and Last Name as printed on your PAN card (for accurate CIBIL check).');
       return;
     }
     const cleanPhone = phone.trim().replace(/\D/g, '');
@@ -189,7 +190,7 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Full name as per Aadhaar"
+                placeholder="First Name & Last Name (as per PAN)"
                 className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl px-3 py-2.5 text-xs outline-none focus:border-akr-gold"
                 required
               />
