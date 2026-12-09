@@ -285,12 +285,25 @@ export const ConsumerDetailsScreen: React.FC = () => {
                 {maskAccount(consumer?.accountNumber)}
               </div>
 
-              <div>
-                <span className="text-[10px] uppercase font-bold text-akr-text-muted tracking-wider block">
-                  Account Holder
-                </span>
-                <div className="text-sm font-bold text-white mt-0.5">
-                  {consumer?.name || 'Consumer'}
+              <div className="flex items-center gap-3">
+                {consumer?.avatarUrl ? (
+                  <img
+                    src={consumer.avatarUrl}
+                    alt={consumer?.name || 'Consumer'}
+                    className="w-11 h-11 rounded-full object-cover border-2 border-akr-gold/60 flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-akr-gold/20 border border-akr-gold/40 text-akr-gold font-bold text-sm flex items-center justify-center flex-shrink-0">
+                    {(consumer?.name || 'C').charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-akr-text-muted tracking-wider block">
+                    Account Holder
+                  </span>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {consumer?.name || 'Consumer'}
+                  </div>
                 </div>
               </div>
             </div>

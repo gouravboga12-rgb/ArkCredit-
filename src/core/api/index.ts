@@ -281,6 +281,17 @@ export const consumerApi = {
       body: JSON.stringify(data),
     }, 'consumer'),
 
+  uploadProfileImage: async (file: File): Promise<string> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('folder', 'avatars');
+    const data = await request<{ success: boolean; url: string }>('/upload', {
+      method: 'POST',
+      body: formData,
+    }, 'consumer');
+    return data.url;
+  },
+
   // Notifications
   getNotifications: () =>
     request<AppNotification[]>('/consumer/notifications', {}, 'consumer'),
@@ -503,7 +514,7 @@ export const adminApi = {
       'admin'
     ),
 
-  generateCardRequestCibil: (id: string) =>
+  generateCardRequestCibil: (id: string, bureau?: 'crif' | 'transunion') =>
     request<{
       success: boolean;
       noRecord?: boolean;
@@ -514,6 +525,7 @@ export const adminApi = {
       `/admin/card-requests/${id}/generate-cibil`,
       {
         method: 'POST',
+        body: JSON.stringify(bureau ? { bureau } : {}),
       },
       'admin'
     ),

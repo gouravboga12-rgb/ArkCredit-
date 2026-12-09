@@ -254,19 +254,23 @@ export const CardsScreen: React.FC = () => {
     setSubmittedRequest(req);
     setMyCardRequests((prev) => [req, ...prev]);
 
-    // Immediately update store and local session so the card status transitions to IN REVIEW
+    // Immediately update store and local session so the card status & avatar update on user side
     if (consumerSession?.consumer) {
       const updatedConsumer = {
         ...consumerSession.consumer,
         cardStatus: 'pending' as const,
+        ...(req.profileImage ? { avatarUrl: req.profileImage } : {}),
       };
-      useStore.setState({
+      useStore.setState((state) => ({
         cardRequests: [req, ...cardRequests.filter((r) => r.id !== req.id)],
+        consumers: state.consumers.map((c) =>
+          c.id === updatedConsumer.id || c.mobile === updatedConsumer.mobile ? updatedConsumer : c
+        ),
         consumerSession: {
           ...consumerSession,
           consumer: updatedConsumer,
         },
-      });
+      }));
       try {
         localStorage.setItem(
           'akr_consumer_session',

@@ -289,6 +289,8 @@ export interface CardRequest {
   cardTypeId: string;
   cardTypeName: string;
   fullName: string;
+  dateOfBirth?: string;
+  profileImage?: string;
   phone: string;
   email?: string;
   address: string;
@@ -300,6 +302,7 @@ export interface CardRequest {
   phoneOtpVerified?: boolean;
   phoneOtpVerifiedAt?: string;
   customerConsent?: string;
+  cibilBureau?: 'crif' | 'transunion';
   cibilScore?: number;
   cibilScoreBand?: string;
   cibilMode?: 'test' | 'live';

@@ -18,7 +18,7 @@ const {
 const { calculatePlanOverdue, enrichPlanWithOverdue } = require('../services/overdueService');
 const {
   DEFAULT_CONSENT_TEXT,
-  fetchTransUnionCibilReport,
+  fetchCreditReport,
 } = require('../services/satmatService');
 
 // Helper to log audit activity
@@ -669,6 +669,7 @@ router.get('/card-requests', async (req, res) => {
       return {
         ...rObj,
         consumerId: consumerId || rObj.consumerId,
+        profileImage: rObj.profileImage || matchedConsumer?.avatarUrl || '',
         consumerOutstanding: totalOutstanding,
         activePlansCount,
         matchedConsumerName: matchedConsumer?.name || rObj.fullName,
@@ -682,7 +683,7 @@ router.get('/card-requests', async (req, res) => {
   }
 });
 
-// Generate / Refresh Satmat TransUnion CIBIL Report for a Card Request (Admin-triggered)
+// Generate / Refresh Satmat Credit Report (CRIF ₹18 default or TransUnion ₹55) for a Card Request
 router.post('/card-requests/:id/generate-cibil', async (req, res) => {
   try {
     const cardReq = await CardRequest.findOne({ id: req.params.id });
@@ -690,15 +691,21 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
       return res.status(404).json({ error: 'Card request not found.' });
     }
 
+    const reqBureau = String(req.body?.bureau || process.env.SATMAT_BUREAU || 'crif').toLowerCase();
+    const selectedBureau = reqBureau === 'transunion' ? 'transunion' : 'crif';
+
     try {
-      const report = await fetchTransUnionCibilReport({
+      const report = await fetchCreditReport({
+        bureau: selectedBureau,
         fullName: cardReq.fullName,
         mobileNo: cardReq.phone,
         pan: cardReq.panNumber,
+        dateOfBirth: cardReq.dateOfBirth,
         address: cardReq.address,
         customerConsent: cardReq.customerConsent || DEFAULT_CONSENT_TEXT,
       });
 
+      cardReq.cibilBureau = selectedBureau;
       cardReq.cibilScore = report.score;
       cardReq.cibilScoreBand = report.scoreBand;
       cardReq.cibilMode = report.mode;
@@ -714,7 +721,7 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
         cardReq.consumerId || 'applicant',
         cardReq.fullName,
         cardReq.cibilReferenceNumber,
-        `Score: ${report.score} (${report.mode})`
+        `${selectedBureau.toUpperCase()} Score: ${report.score} (${report.mode})`
       );
 
       return res.json({
@@ -723,8 +730,9 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
         cibilReport: report,
       });
     } catch (cibilErr) {
+      cardReq.cibilBureau = selectedBureau;
       cardReq.cibilStatus = cibilErr.isNoRecord ? 'no_record' : 'error';
-      cardReq.cibilErrorMessage = cibilErr.message || 'CIBIL check failed';
+      cardReq.cibilErrorMessage = cibilErr.message || 'Credit report check failed';
       await cardReq.save();
 
       if (cibilErr.isNoRecord) {
@@ -741,7 +749,7 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
       });
     }
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to generate CIBIL report.' });
+    return res.status(500).json({ error: err.message || 'Failed to generate Credit report.' });
   }
 });
 

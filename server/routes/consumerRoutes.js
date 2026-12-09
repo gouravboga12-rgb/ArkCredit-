@@ -20,7 +20,7 @@ const { generateOtp, sendOtpEmail } = require('../config/mailer');
 const { calculatePlanOverdue, enrichPlanWithOverdue } = require('../services/overdueService');
 const {
   DEFAULT_CONSENT_TEXT,
-  fetchTransUnionCibilReport,
+  fetchCreditReport,
 } = require('../services/satmatService');
 
 function maskEmail(email) {
@@ -1131,27 +1131,31 @@ router.post('/cards/apply', async (req, res) => {
     const refNum = `CR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const targetConsumerId = consumerId || req.body.consumerId;
 
-    // Strip any client-injected CIBIL fields; CIBIL is generated server-side for Admin review only
+    // Strip any client-injected CIBIL fields; CIBIL/CRIF is generated server-side for Admin review only
     const {
       cibilReport: _ignoredReport,
       cibilScore: _ignoredScore,
       cibilScoreBand: _ignoredBand,
       cibilMode: _ignoredMode,
+      cibilBureau: _ignoredBureau,
       cibilStatus: _ignoredStatus,
       cibilErrorMessage: _ignoredErr,
       cibilReferenceNumber: _ignoredRef,
       ...safeBody
     } = req.body;
 
+    const selectedBureau = (process.env.SATMAT_BUREAU || 'crif').toLowerCase() === 'transunion' ? 'transunion' : 'crif';
     let resolvedReport = null;
     let cibilStatus = 'pending';
     let cibilErrorMessage = undefined;
     if (safeBody.phone && safeBody.panNumber) {
       try {
-        resolvedReport = await fetchTransUnionCibilReport({
+        resolvedReport = await fetchCreditReport({
+          bureau: selectedBureau,
           fullName: safeBody.fullName,
           mobileNo: safeBody.phone,
           pan: safeBody.panNumber,
+          dateOfBirth: safeBody.dateOfBirth,
           address: safeBody.address,
           customerConsent: safeBody.customerConsent || DEFAULT_CONSENT_TEXT,
         });
@@ -1159,7 +1163,7 @@ router.post('/cards/apply', async (req, res) => {
       } catch (cibilErr) {
         cibilStatus = cibilErr.isNoRecord ? 'no_record' : 'error';
         cibilErrorMessage = cibilErr.message;
-        console.warn('Silent CIBIL generation on apply:', cibilStatus, cibilErr.message);
+        console.warn('Silent Credit Report generation on apply:', selectedBureau, cibilStatus, cibilErr.message);
       }
     }
 
@@ -1169,6 +1173,7 @@ router.post('/cards/apply', async (req, res) => {
       referenceNumber: refNum,
       consumerId: targetConsumerId,
       customerConsent: safeBody.customerConsent || DEFAULT_CONSENT_TEXT,
+      cibilBureau: selectedBureau,
       cibilScore: resolvedReport?.score,
       cibilScoreBand: resolvedReport?.scoreBand,
       cibilMode: resolvedReport?.mode ?? ((process.env.SATMAT_MODE || 'test').toLowerCase() === 'live' ? 'live' : 'test'),
@@ -1179,21 +1184,31 @@ router.post('/cards/apply', async (req, res) => {
       status: 'pending',
     });
 
+    const consumerSetPatch = {
+      cardStatus: 'pending',
+      ...(safeBody.profileImage ? { avatarUrl: safeBody.profileImage, updatedAt: new Date() } : {}),
+    };
+
     if (targetConsumerId) {
       await Consumer.updateOne(
         { id: targetConsumerId },
-        { $set: { cardStatus: 'pending' } }
+        { $set: consumerSetPatch }
       );
     } else if (req.body.phone || req.body.email) {
       await Consumer.updateOne(
         { $or: [{ mobile: req.body.phone }, { email: req.body.email }] },
-        { $set: { cardStatus: 'pending' } }
+        { $set: consumerSetPatch }
       );
     }
 
-    const resolvedConsumerId =
-      targetConsumerId ||
-      (await Consumer.findOne({ $or: [{ mobile: req.body.phone }, { email: req.body.email }] }))?.id;
+    const resolvedConsumer = targetConsumerId
+      ? await Consumer.findOne({ id: targetConsumerId })
+      : await Consumer.findOne({ $or: [{ mobile: req.body.phone }, { email: req.body.email }] });
+    const resolvedConsumerId = resolvedConsumer?.id;
+
+    if (resolvedConsumer && safeBody.profileImage) {
+      emitConsumerUpdated(resolvedConsumer.toObject());
+    }
 
     if (resolvedConsumerId) {
       await AppNotification.create({
@@ -1212,6 +1227,7 @@ router.post('/cards/apply', async (req, res) => {
     delete responseObj.cibilScore;
     delete responseObj.cibilScoreBand;
     delete responseObj.cibilMode;
+    delete responseObj.cibilBureau;
     delete responseObj.cibilStatus;
     delete responseObj.cibilErrorMessage;
     delete responseObj.cibilReferenceNumber;
@@ -1233,7 +1249,7 @@ router.get('/cards/my-requests', async (req, res) => {
       ]
     };
     const requests = await CardRequest.find(filter)
-      .select('-cibilReport -cibilScore -cibilScoreBand -cibilMode -cibilStatus -cibilErrorMessage -cibilReferenceNumber')
+      .select('-cibilReport -cibilScore -cibilScoreBand -cibilMode -cibilBureau -cibilStatus -cibilErrorMessage -cibilReferenceNumber')
       .sort({ createdAt: -1 });
     return res.json(requests);
   } catch (err) {

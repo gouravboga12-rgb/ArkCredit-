@@ -36,7 +36,7 @@ function buildCibilPdfDocument(request: CardRequest, report: CibilReport): jsPDF
   doc.setTextColor(220, 220, 225);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text('CONFIDENTIAL TRANSUNION CIBIL CREDIT ASSESSMENT REPORT', margin, 20);
+  doc.text(`CONFIDENTIAL CREDIT BUREAU REPORT (${String(report.provider || 'CRIF / CIBIL').toUpperCase()})`, margin, 20);
 
   const modeLabel = report.mode === 'live' ? 'LIVE SATMAT BUREAU' : 'SATMAT PDF v7.2 TEST CASE';
   doc.setFont('helvetica', 'bold');
@@ -76,7 +76,7 @@ function buildCibilPdfDocument(request: CardRequest, report: CibilReport): jsPDF
   );
 
   doc.text(`PAN Number: ${request.panNumber}`, col2X, y + 13);
-  doc.text(`Aadhaar Number: ${request.aadharNumber}`, col2X, y + 18.5);
+  doc.text(`Aadhaar: ${request.aadharNumber}${request.dateOfBirth ? `  |  DOB: ${request.dateOfBirth}` : ''}`, col2X, y + 18.5);
   doc.text(`Bureau Ref: ${report.referenceNumber || 'N/A'}`, col2X, y + 24);
   const addrLines = doc.splitTextToSize(`Address: ${request.address || 'N/A'}`, contentWidth / 2 - 6);
   doc.text(addrLines[0] || '', col2X, y + 29.5);

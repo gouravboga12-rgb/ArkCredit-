@@ -26,14 +26,31 @@ function getScoreBand(score) {
   return 'Needs Review';
 }
 
-function generateUniqueReferenceNumber(prefix = 'AKRCIBIL') {
+function generateUniqueReferenceNumber(prefix = 'AKRCRIF') {
   const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
   return `${prefix}_${Date.now()}_${rand}`;
 }
 
+function parseLeadingNumber(val) {
+  if (val === null || val === undefined) return 0;
+  const match = String(val).replace(/,/g, '').match(/\d+(\.\d+)?/);
+  return match ? Number(match[0]) : 0;
+}
+
 /**
- * Deterministic test profile generator adhering strictly to Satmat API v7.2
- * Section #14: Credit Report Trans Union API (/uat-credit-report-transunion-api).
+ * Normalizes date strings to YYYY-MM-DD (or returns as-is if already formatted).
+ */
+function normalizeDateInput(dob) {
+  const raw = String(dob || '').trim();
+  if (!raw) return '1995-01-01';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const dmy = raw.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  return raw;
+}
+
+/**
+ * Deterministic test-case simulator for TransUnion CIBIL (#14).
  */
 function buildTestTransUnionResponse({
   referenceNumber,
@@ -46,9 +63,6 @@ function buildTestTransUnionResponse({
   const normalizedPan = String(pan || 'ABCDE1234F').toUpperCase();
   const normalizedPhone = String(mobileNo || '9876543210').replace(/\D/g, '').slice(-10);
 
-  // Deterministic score generation so repeated tests on same PAN stay consistent.
-  // Tip for QA: PAN starting with "LOW" or ending in "9Z" generates a low-score risk profile (<630)
-  // so admins can also test rejecting low-CIBIL applicants.
   let riskScore = 746;
   let onTimePaymentHistory = '100';
   let creditCardUtilization = '18';
@@ -63,8 +77,7 @@ function buildTestTransUnionResponse({
     isRiskyProfile = true;
   } else {
     const hash = crypto.createHash('sha256').update(normalizedPan + normalizedPhone).digest();
-    const offset = hash[0] % 135; // 695 .. 829
-    riskScore = 695 + offset;
+    riskScore = 695 + (hash[0] % 135);
     onTimePaymentHistory = riskScore >= 750 ? '100' : '96';
     creditCardUtilization = riskScore >= 750 ? '12' : '31';
   }
@@ -82,29 +95,15 @@ function buildTestTransUnionResponse({
       accountTypeDescription: 'Personal Loan',
       accountTypeSymbol: '05',
       Tradeline: {
-        DisputeFlag: { symbol: '', description: '', rank: '100000', abbreviation: '' },
         creditorName: 'STATE BANK OF INDIA',
-        branch: 'MAIN',
         highBalance: '150000',
         dateOpened: '2025-01-05+05:30',
         dateReported: todayDateOnly,
-        accountsSoldTo: '',
-        bureau: 'CIBIL',
-        writtenOffAmtTotal: '-1',
-        PayStatus: { symbol: isRiskyProfile ? '02' : '00', description: '', rank: '100000', abbreviation: '' },
         currentBalance: isRiskyProfile ? '118500' : '59384',
-        subscriberCode: '3300001',
-        AccountDesignator: { symbol: '1', description: 'Individual', rank: '100000', abbreviation: '' },
-        dateAccountStatus: todayDateOnly,
         accountNumber: `TYG9789${normalizedPhone.slice(-4)}`,
-        AccountCondition: { symbol: 'Active', description: 'Open', rank: '100000', abbreviation: '' },
         GrantedTrade: {
           interestRate: '11.50',
-          PaymentFrequency: { symbol: '03', description: 'Monthly', rank: '100000', abbreviation: '' },
-          serialNumber: '3991224849',
           PayStatusHistory: {
-            endDate: '2026-01-01+05:30',
-            startDate: '2026-10-01+05:30',
             MonthlyPayStatus: isRiskyProfile
               ? [
                   { date: '2026-10-01+05:30', status: '45' },
@@ -118,22 +117,13 @@ function buildTestTransUnionResponse({
                   { date: '2026-08-01+05:30', status: '0' },
                   { date: '2026-07-01+05:30', status: '0' },
                 ],
-            status: isRiskyProfile ? '45,30,0,15,' : '0,0,0,0,',
           },
           EMIAmount: '4394',
-          WorstPayStatus: { symbol: isRiskyProfile ? '45' : '0', description: '', rank: '100000', abbreviation: '' },
-          CashLimit: '-1',
-          dateLastPayment: todayDateOnly,
-          AccountType: { symbol: '05', description: 'Personal Loan', rank: '100000', abbreviation: '' },
-          CreditType: { symbol: '05', description: 'Personal Loan', rank: '100000', abbreviation: '' },
-          actualPaymentAmount: isRiskyProfile ? '0' : '4394',
-          termMonths: '36',
+          AccountType: { symbol: '05', description: 'Personal Loan' },
           CreditLimit: '-1',
           amountPastDue: pastDuePrimary,
         },
-        OpenClosed: { symbol: 'O', description: 'Open', rank: '100000', abbreviation: '' },
-        settlementAmount: '-1',
-        writtenOffPrincipal: '-1',
+        OpenClosed: { symbol: 'O', description: 'Open' },
       },
     },
     {
@@ -141,49 +131,26 @@ function buildTestTransUnionResponse({
       accountTypeDescription: 'Credit Card',
       accountTypeSymbol: '10',
       Tradeline: {
-        DisputeFlag: { symbol: '', description: '', rank: '100000', abbreviation: '' },
         creditorName: 'HDFC BANK CARDS',
-        branch: '',
         highBalance: '85000',
         dateOpened: '2024-06-15+05:30',
         dateReported: todayDateOnly,
-        accountsSoldTo: '',
-        bureau: 'CIBIL',
-        writtenOffAmtTotal: '-1',
-        PayStatus: { symbol: '00', description: '', rank: '100000', abbreviation: '' },
         currentBalance: isRiskyProfile ? '73200' : '10200',
-        subscriberCode: '69080001',
-        AccountDesignator: { symbol: '1', description: 'Individual', rank: '100000', abbreviation: '' },
-        dateAccountStatus: todayDateOnly,
         accountNumber: `4321XXXXXX${normalizedPhone.slice(-4)}`,
-        AccountCondition: { symbol: 'Active', description: 'Open', rank: '100000', abbreviation: '' },
         GrantedTrade: {
           interestRate: '0.00',
-          PaymentFrequency: { symbol: '03', description: 'Monthly', rank: '100000', abbreviation: '' },
-          serialNumber: '3074948662',
           PayStatusHistory: {
-            endDate: '2026-01-01+05:30',
-            startDate: '2026-10-01+05:30',
             MonthlyPayStatus: [
               { date: '2026-10-01+05:30', status: '0' },
               { date: '2026-09-01+05:30', status: '0' },
             ],
-            status: '0,0,',
           },
           EMIAmount: '0',
-          WorstPayStatus: { symbol: '0', description: '', rank: '100000', abbreviation: '' },
-          CashLimit: '25000',
-          dateLastPayment: todayDateOnly,
-          AccountType: { symbol: '10', description: 'Credit Card', rank: '100000', abbreviation: '' },
-          CreditType: { symbol: '10', description: 'Credit Card', rank: '100000', abbreviation: '' },
-          actualPaymentAmount: '5000',
-          termMonths: '0',
+          AccountType: { symbol: '10', description: 'Credit Card' },
           CreditLimit: '85000',
           amountPastDue: '0',
         },
-        OpenClosed: { symbol: 'O', description: 'Open', rank: '100000', abbreviation: '' },
-        settlementAmount: '-1',
-        writtenOffPrincipal: '-1',
+        OpenClosed: { symbol: 'O', description: 'Open' },
       },
     },
   ];
@@ -192,32 +159,16 @@ function buildTestTransUnionResponse({
     ? [
         {
           bureauCode: '45',
-          Factor: { symbol: '45', description: '', rank: '100000', abbreviation: '' },
           FactorText: [
             'High credit card utilization and recent 30+ DPD overdue installment on active Personal Loan are negatively impacting the CIBIL score.',
-          ],
-        },
-        {
-          bureauCode: '12',
-          Factor: { symbol: '12', description: '', rank: '100000', abbreviation: '' },
-          FactorText: [
-            'Multiple recent credit inquiries detected in the last 6 months.',
           ],
         },
       ]
     : [
         {
           bureauCode: '45',
-          Factor: { symbol: '45', description: '', rank: '100000', abbreviation: '' },
           FactorText: [
             'Consistent on-time repayment history across active credit lines and low revolving credit utilization.',
-          ],
-        },
-        {
-          bureauCode: '00',
-          Factor: { symbol: '00', description: '', rank: '100000', abbreviation: '' },
-          FactorText: [
-            'Balanced credit mix between installment loan and revolving credit card facilities.',
           ],
         },
       ];
@@ -238,7 +189,6 @@ function buildTestTransUnionResponse({
         cibilData: {
           GetCustomerAssetsResponse: {
             ResponseStatus: 'Success',
-            ResponseKey: `uat-sim-${borrowerKey}`,
             GetCustomerAssetsSuccess: {
               CreditSummaryData: {
                 OldestCreditAccountPeriod: '34',
@@ -249,86 +199,184 @@ function buildTestTransUnionResponse({
               },
               Asset: {
                 Status: 'Active',
-                SafetyCheckFailure: false,
                 CreationDate: nowIso,
                 TrueLinkCreditReport: {
                   ReferenceKey: referenceNumber,
-                  currentversion: '5.0',
                   Borrower: {
                     borrowerKey,
-                    BorrowerName: {
-                      Name: {
-                        Forename: `${firstName} ${lastName}`.trim().toUpperCase(),
-                      },
-                    },
-                    BorrowerTelephone: {
-                      PhoneNumber: {
-                        Number: normalizedPhone,
-                      },
-                    },
-                    BorrowerAddress: {
-                      CreditAddress: {
-                        StreetAddress: address || 'Verified Applicant Address',
-                        PostalCode: '500001',
-                      },
-                    },
-                    IdentifierPartition: {
-                      Identifier: [
-                        { ID: { Id: borrowerKey, IdentifierName: 'SocialId' } },
-                        { ID: { Id: normalizedPan, IdentifierName: 'TaxId' } },
-                      ],
-                    },
+                    BorrowerName: { Name: { Forename: `${firstName} ${lastName}`.trim().toUpperCase() } },
+                    BorrowerTelephone: { PhoneNumber: { Number: normalizedPhone } },
+                    BorrowerAddress: { CreditAddress: { StreetAddress: address || 'Verified Applicant Address' } },
+                    IdentifierPartition: { Identifier: [{ ID: { Id: normalizedPan, IdentifierName: 'TaxId' } }] },
                   },
                   CreditScore: {
-                    CreditScoreModel: { symbol: 'CIBILTUSC3' },
                     CreditScoreFactor: factors,
                     riskScore: String(riskScore),
                     populationRank,
                     scoreName: 'CIBILTransUnionScore3',
                   },
-                  SafetyCheckPassed: true,
-                  DeceasedIndicator: false,
-                  FraudIndicator: false,
                   TradeLinePartition: tradelines,
                   InquiryPartition: [
-                    {
-                      Inquiry: {
-                        amount: '50000',
-                        inquiryType: '05',
-                        subscriberName: 'STATE BANK',
-                        enqControlNum: '10223887377',
-                        inquiryDate: '2026-08-17+05:30',
-                      },
-                    },
-                    {
-                      Inquiry: {
-                        amount: '100000',
-                        inquiryType: '10',
-                        subscriberName: 'BAJAJ FINANCE',
-                        enqControlNum: '9497733463',
-                        inquiryDate: '2026-05-21+05:30',
-                      },
-                    },
+                    { Inquiry: { amount: '50000', subscriberName: 'STATE BANK', enqControlNum: '10223887377', inquiryDate: '2026-08-17+05:30' } },
+                    { Inquiry: { amount: '100000', subscriberName: 'BAJAJ FINANCE', enqControlNum: '9497733463', inquiryDate: '2026-05-21+05:30' } },
                   ],
                 },
               },
             },
           },
         },
-        datetime: new Date().toISOString().replace('T', ' ').slice(0, 26),
       },
     },
   };
 }
 
 /**
- * Normalizes both Satmat Live API and Test Case TransUnion CIBIL responses
- * into a clean structured report object for storage & Admin Panel rendering.
+ * Deterministic test-case simulator for CRIF High Mark (#15).
+ */
+function buildTestCrifResponse({
+  referenceNumber,
+  mobileNo,
+  firstName,
+  lastName,
+  pan,
+  dateOfBirth,
+  address,
+}) {
+  const normalizedPan = String(pan || 'ABCDE1234F').toUpperCase();
+  const normalizedPhone = String(mobileNo || '9876543210').replace(/\D/g, '').slice(-10);
+  const fullName = `${firstName} ${lastName}`.trim();
+
+  let scoreValue = 746;
+  let isRisky = false;
+  if (normalizedPan.startsWith('LOW') || normalizedPan.endsWith('9Z')) {
+    scoreValue = 618;
+    isRisky = true;
+  } else {
+    const hash = crypto.createHash('sha256').update(`CRIF:${normalizedPan}:${normalizedPhone}`).digest();
+    scoreValue = 695 + (hash[0] % 130);
+  }
+
+  return {
+    status: true,
+    message: 'Crif Credit Analytics Success',
+    reference_number: referenceNumber,
+    data: {
+      http_response_code: 200,
+      result_code: 101,
+      message: 'success',
+      result: {
+        result_json: {
+          credit_report: {
+            customer_identity: {
+              name: fullName,
+              dob: normalizeDateInput(dateOfBirth),
+              pan: normalizedPan,
+              address: address || '',
+              phone: normalizedPhone,
+            },
+            account_summary: {
+              derived_attributes: {
+                inquiries_in_last_six_months: isRisky ? '5' : '1',
+                length_of_credit_history_year: '2',
+                length_of_credit_history_month: '6',
+                new_accounts_in_last_six_months: isRisky ? '2' : '0',
+                new_delinq_account_in_last_six_months: isRisky ? '1' : '0',
+              },
+              primary_accounts_summary: {
+                primary_number_of_accounts: '2',
+                primary_active_number_of_accounts: '2',
+                primary_overdue_number_of_accounts: isRisky ? '1' : '0',
+                primary_current_balance: isRisky ? '142500' : '48900',
+                primary_sanctioned_amount: '185000',
+                primary_disbursed_amount: '185000',
+              },
+              secondary_accounts_summary: {
+                secondary_number_of_accounts: '0',
+                secondary_active_number_of_accounts: '0',
+                secondary_overdue_number_of_accounts: '0',
+                secondary_current_balance: '0',
+              },
+            },
+            employment_details: {
+              acct_type: 'Personal Loan',
+              date_reported: new Date().toISOString().slice(0, 10),
+              occupation: 'SALARIED',
+            },
+            response: [
+              {
+                acct_number: `CRIF8821${normalizedPhone.slice(-4)}`,
+                credit_guarantor: 'NORTHERN ARC CAPITAL LIMITED',
+                credit_grantor_type: 'NBF',
+                acct_type: 'Personal Loan',
+                date_reported: '2026-11-15',
+                account_status: 'Active',
+                disbursed_amt: '100000',
+                disbursed_dt: '2025-03-10',
+                last_payment_date: '2026-11-05',
+                installment_amt: '4250/Monthly/Monthly',
+                overdue_amt: isRisky ? '12500' : '0',
+                write_off_amt: '0',
+                current_bal: isRisky ? '82500' : '38900',
+                combined_payment_history: isRisky
+                  ? 'Nov:2026,045/XXX|Oct:2026,030/XXX|Sep:2026,015/XXX|Aug:2026,000/XXX|'
+                  : 'Nov:2026,000/XXX|Oct:2026,000/XXX|Sep:2026,000/XXX|Aug:2026,000/XXX|',
+                repayment_tenure: '24',
+                interest_rate: '22.0',
+              },
+              {
+                acct_number: `CDL5520${normalizedPhone.slice(-4)}`,
+                credit_guarantor: 'BAJAJ FINANCE LTD',
+                credit_grantor_type: 'NBF',
+                acct_type: 'Consumer Loan',
+                date_reported: '2026-11-10',
+                account_status: 'Active',
+                disbursed_amt: '85000',
+                disbursed_dt: '2025-09-01',
+                last_payment_date: '2026-11-02',
+                installment_amt: '3100/Monthly/Monthly',
+                overdue_amt: '0',
+                write_off_amt: '0',
+                current_bal: isRisky ? '60000' : '10000',
+                combined_payment_history: 'Nov:2026,000/XXX|Oct:2026,000/XXX|Sep:2026,000/XXX|Aug:2026,000/XXX|',
+                repayment_tenure: '12',
+                interest_rate: '14.0',
+              },
+            ],
+            inquiry_history: {
+              history: [
+                {
+                  member_name: 'LNT FINANCE',
+                  purpose: 'Consumer Loan',
+                  amount: '50000',
+                  inquiry_date: '15-10-2026',
+                },
+              ],
+            },
+            trends: {
+              name: 'SCORE-HISTORY',
+              dates: '30-09-2026|30-06-2026|31-03-2026|31-12-2025',
+              values: isRisky ? '618|635|660|680' : `${scoreValue}|${scoreValue - 10}|${scoreValue - 18}|${scoreValue - 25}`,
+            },
+            scores: {
+              score_type: 'PERFORM CONSUMER 2.2',
+              score_value: String(scoreValue),
+              score_factors: isRisky ? 'SF03|SF11|SF33|' : 'SF01|SF04|',
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Normalizes Satmat TransUnion CIBIL (#14) responses.
  */
 function parseTransUnionCibilReport(apiResponse, meta = {}) {
-  const root = apiResponse?.data?.result?.cibilData?.GetCustomerAssetsResponse?.GetCustomerAssetsSuccess
-    || apiResponse?.result?.cibilData?.GetCustomerAssetsResponse?.GetCustomerAssetsSuccess
-    || {};
+  const root =
+    apiResponse?.data?.result?.cibilData?.GetCustomerAssetsResponse?.GetCustomerAssetsSuccess ||
+    apiResponse?.result?.cibilData?.GetCustomerAssetsResponse?.GetCustomerAssetsSuccess ||
+    {};
 
   const summary = root.CreditSummaryData || {};
   const report = root.Asset?.TrueLinkCreditReport || {};
@@ -362,7 +410,11 @@ function parseTransUnionCibilReport(apiResponse, meta = {}) {
     return {
       id: `tl_${idx + 1}`,
       creditorName: t.creditorName || 'Unknown Lender',
-      accountType: item.accountTypeDescription || gt.AccountType?.description || item.accountTypeAbbreviation || `Type ${item.accountTypeSymbol || '05'}`,
+      accountType:
+        item.accountTypeDescription ||
+        gt.AccountType?.description ||
+        item.accountTypeAbbreviation ||
+        `Type ${item.accountTypeSymbol || '05'}`,
       accountNumber: t.accountNumber || 'XXXX',
       status: statusLabel,
       sanctionedAmount: sanctionedOrHigh,
@@ -427,31 +479,195 @@ function parseTransUnionCibilReport(apiResponse, meta = {}) {
 }
 
 /**
- * Fetches TransUnion CIBIL report either from Satmat Test Case simulator
- * or Satmat Live/UAT endpoint when SATMAT_MODE=live.
+ * Normalizes Satmat CRIF High Mark (#15) responses into the unified Admin CIBIL Report shape.
  */
-async function fetchTransUnionCibilReport({
+function parseCrifCreditReport(apiResponse, meta = {}) {
+  const cr =
+    apiResponse?.data?.result?.result_json?.credit_report ||
+    apiResponse?.result?.result_json?.credit_report ||
+    apiResponse?.credit_report ||
+    {};
+
+  const identity = cr.customer_identity || {};
+  const accSummary = cr.account_summary || {};
+  const derived = accSummary.derived_attributes || {};
+  const primary = accSummary.primary_accounts_summary || {};
+  const secondary = accSummary.secondary_accounts_summary || {};
+
+  const scoreRaw = Array.isArray(cr.scores) ? cr.scores[0] : cr.scores || {};
+  const scoreValue = parseLeadingNumber(scoreRaw?.score_value);
+
+  const rawFactors = String(scoreRaw?.score_factors || '')
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const rawTradelines = Array.isArray(cr.response) ? cr.response : [];
+  const tradelines = rawTradelines.map((item, idx) => {
+    const historyTokens = String(item.combined_payment_history || '')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 6)
+      .map((token) => {
+        const [datePart, rest] = token.split(',');
+        const dpdRaw = String(rest || '').split('/')[0] || '000';
+        const dpdNum = /^\d+$/.test(dpdRaw) ? String(Number(dpdRaw)) : dpdRaw;
+        return {
+          date: datePart ? datePart.replace(':', ' ') : '',
+          status: dpdNum,
+        };
+      });
+
+    return {
+      id: `crif_tl_${idx + 1}`,
+      creditorName: item.credit_guarantor || 'Financial Institution',
+      accountType: item.acct_type || 'Credit Account',
+      accountNumber: item.acct_number || 'XXXX',
+      status: item.account_status || 'Active',
+      sanctionedAmount: parseLeadingNumber(item.disbursed_amt || item.credit_limit),
+      currentBalance: parseLeadingNumber(item.current_bal),
+      emiAmount: parseLeadingNumber(item.installment_amt),
+      amountPastDue: parseLeadingNumber(item.overdue_amt),
+      interestRate: item.interest_rate ? `${item.interest_rate}%` : 'N/A',
+      dateOpened: item.disbursed_dt || '',
+      dateReported: item.date_reported || '',
+      paymentHistory: historyTokens,
+    };
+  });
+
+  const rawInquiries = Array.isArray(cr.inquiry_history?.history) ? cr.inquiry_history.history : [];
+  const inquiries = rawInquiries.map((inq, idx) => ({
+    id: `crif_inq_${idx + 1}`,
+    lenderName: inq.member_name || 'Financial Institution',
+    amount: parseLeadingNumber(inq.amount),
+    inquiryDate: inq.inquiry_date || '',
+    controlNumber: inq.purpose || 'Inquiry',
+  }));
+
+  const historyYears = parseLeadingNumber(derived.length_of_credit_history_year);
+  const historyMonths = parseLeadingNumber(derived.length_of_credit_history_month);
+  const totalHistoryMonths = historyYears * 12 + historyMonths;
+
+  const totalAccountsCount =
+    parseLeadingNumber(primary.primary_number_of_accounts) +
+    parseLeadingNumber(secondary.secondary_number_of_accounts) || tradelines.length;
+  const activeAccountsCount =
+    parseLeadingNumber(primary.primary_active_number_of_accounts) +
+    parseLeadingNumber(secondary.secondary_active_number_of_accounts) ||
+    tradelines.filter((t) => String(t.status).toLowerCase() === 'active').length;
+  const overdueAccountsCount =
+    parseLeadingNumber(primary.primary_overdue_number_of_accounts) +
+    parseLeadingNumber(secondary.secondary_overdue_number_of_accounts) ||
+    tradelines.filter((t) => t.amountPastDue > 0).length;
+
+  const totalCurrentBalance =
+    parseLeadingNumber(primary.primary_current_balance) + parseLeadingNumber(secondary.secondary_current_balance) ||
+    tradelines.reduce((sum, t) => sum + (t.currentBalance || 0), 0);
+  const totalOverdueAmount = tradelines.reduce((sum, t) => sum + (t.amountPastDue || 0), 0);
+
+  // Derive on-time percentage from combined payment history buckets across tradelines
+  const allMonthBuckets = tradelines.flatMap((t) => t.paymentHistory || []);
+  const onTimeCount = allMonthBuckets.filter((m) => Number(m.status) === 0 || m.status === '000').length;
+  const onTimePct =
+    allMonthBuckets.length > 0 ? `${Math.round((onTimeCount / allMonthBuckets.length) * 100)}%` : overdueAccountsCount === 0 ? '100%' : 'Check DPD';
+
+  const scoreFactors = [];
+  if (rawFactors.length > 0) {
+    scoreFactors.push(`CRIF Score Factors: ${rawFactors.join(', ')}`);
+  }
+  if (parseLeadingNumber(derived.new_delinq_account_in_last_six_months) > 0) {
+    scoreFactors.push(`${derived.new_delinq_account_in_last_six_months} newly delinquent account(s) reported in last 6 months.`);
+  }
+  if (cr.employment_details?.occupation) {
+    scoreFactors.push(`Reported Occupation: ${cr.employment_details.occupation}`);
+  }
+  if (cr.trends?.values) {
+    scoreFactors.push(`Recent CRIF Score Trend: ${cr.trends.values.split('|').filter(Boolean).slice(0, 4).join(' → ')}`);
+  }
+
+  return {
+    provider: 'Satmat CRIF High Mark',
+    mode: meta.mode || 'test',
+    referenceNumber: apiResponse?.reference_number || meta.referenceNumber,
+    requestId: apiResponse?.request_id || '',
+    txnId: '',
+    score: scoreValue,
+    scoreBand: getScoreBand(scoreValue),
+    scoreName: scoreRaw?.score_type || 'PERFORM CONSUMER 2.2',
+    populationRank: '',
+    borrowerName: identity.name || meta.fullName || '',
+    pan: identity.pan || meta.pan || '',
+    mobile: identity.phone || meta.mobileNo || '',
+    fetchedAt: new Date().toISOString(),
+    summary: {
+      onTimePaymentHistory: onTimePct,
+      creditCardUtilization: 'N/A',
+      creditMix: cr.employment_details?.occupation || 'Retail / NBFC',
+      oldestAccountMonths: String(totalHistoryMonths || 0),
+      totalInquiries: parseLeadingNumber(derived.inquiries_in_last_six_months) || inquiries.length,
+      activeAccountsCount,
+      totalAccountsCount,
+      overdueAccountsCount,
+      totalCurrentBalance,
+      totalOverdueAmount,
+    },
+    scoreFactors,
+    tradelines,
+    inquiries,
+    rawResponse: apiResponse,
+  };
+}
+
+/**
+ * Fetches Credit Bureau Report (CRIF ₹18 default or TransUnion ₹55) from Satmat.
+ */
+async function fetchCreditReport({
+  bureau,
   fullName,
   firstName,
   lastName,
   mobileNo,
   pan,
+  dateOfBirth,
   address,
   customerConsent,
   referenceNumber,
 }) {
   const mode = (process.env.SATMAT_MODE || 'test').toLowerCase() === 'live' ? 'live' : 'test';
+  const selectedBureau = (bureau || process.env.SATMAT_BUREAU || 'crif').toLowerCase() === 'transunion' ? 'transunion' : 'crif';
+
   const resolvedNames =
     firstName && lastName
       ? { firstName: firstName.trim(), lastName: lastName.trim() }
       : splitFullName(fullName);
 
-  const refNum = referenceNumber || generateUniqueReferenceNumber();
+  const refNum = referenceNumber || generateUniqueReferenceNumber(selectedBureau === 'crif' ? 'AKRCRIF' : 'AKRCIBIL');
   const cleanPhone = String(mobileNo || '').replace(/\D/g, '').slice(-10);
   const cleanPan = String(pan || '').trim().toUpperCase();
+  const cleanDob = normalizeDateInput(dateOfBirth);
   const consent = customerConsent || DEFAULT_CONSENT_TEXT;
 
   if (mode === 'test') {
+    if (selectedBureau === 'crif') {
+      const raw = buildTestCrifResponse({
+        referenceNumber: refNum,
+        mobileNo: cleanPhone,
+        firstName: resolvedNames.firstName,
+        lastName: resolvedNames.lastName,
+        pan: cleanPan,
+        dateOfBirth: cleanDob,
+        address,
+      });
+      return parseCrifCreditReport(raw, {
+        mode: 'test',
+        referenceNumber: refNum,
+        fullName: `${resolvedNames.firstName} ${resolvedNames.lastName}`.trim(),
+        pan: cleanPan,
+        mobileNo: cleanPhone,
+      });
+    }
+
     const raw = buildTestTransUnionResponse({
       referenceNumber: refNum,
       mobileNo: cleanPhone,
@@ -469,9 +685,12 @@ async function fetchTransUnionCibilReport({
     });
   }
 
-  // LIVE / UAT API INTEGRATION (Satmat Section #14)
-  const baseUrl = (process.env.SATMAT_BASE_URL || 'https://satmatapi.com/public/uat_verify_v2').replace(/\/$/, '');
-  const endpointPath = process.env.SATMAT_TRANSUNION_ENDPOINT || '/uat-credit-report-transunion-api';
+  // LIVE / UAT API INTEGRATION
+  const baseUrl = (process.env.SATMAT_BASE_URL || 'https://satmatapi.com/public/apiPrdtSg').replace(/\/$/, '');
+  const endpointPath =
+    selectedBureau === 'crif'
+      ? process.env.SATMAT_CRIF_ENDPOINT || '/crif-credit-analysis-api'
+      : process.env.SATMAT_TRANSUNION_ENDPOINT || '/transUnionApi';
   const memberId = process.env.SATMAT_MEMBER_ID;
   const memberPassword = process.env.SATMAT_MEMBER_PASSWORD;
 
@@ -479,16 +698,29 @@ async function fetchTransUnionCibilReport({
     throw new Error('Satmat API credentials (SATMAT_MEMBER_ID / SATMAT_MEMBER_PASSWORD) are not configured on the server.');
   }
 
-  const payload = {
-    member_id: memberId,
-    member_password: memberPassword,
-    reference_number: refNum,
-    mobile_no: cleanPhone,
-    first_name: resolvedNames.firstName,
-    last_name: resolvedNames.lastName,
-    pan: cleanPan,
-    customer_consent: consent,
-  };
+  const payload =
+    selectedBureau === 'crif'
+      ? {
+          member_id: memberId,
+          member_password: memberPassword,
+          reference_number: refNum,
+          mobile_no: cleanPhone,
+          first_name: resolvedNames.firstName,
+          last_name: resolvedNames.lastName,
+          pan: cleanPan,
+          date_of_birth: cleanDob,
+          customer_consent: consent,
+        }
+      : {
+          member_id: memberId,
+          member_password: memberPassword,
+          reference_number: refNum,
+          mobile_no: cleanPhone,
+          first_name: resolvedNames.firstName,
+          last_name: resolvedNames.lastName,
+          pan: cleanPan,
+          customer_consent: consent,
+        };
 
   const response = await fetch(`${baseUrl}${endpointPath}`, {
     method: 'POST',
@@ -505,10 +737,11 @@ async function fetchTransUnionCibilReport({
     const errMsg =
       responseData?.data?.message ||
       responseData?.message ||
-      `Satmat CIBIL API failed with HTTP ${response.status}`;
+      `Satmat ${selectedBureau.toUpperCase()} API failed with HTTP ${response.status}`;
     const isNoRecord =
       responseData?.data?.code === 7 ||
       responseData?.data?.result_code === 103 ||
+      responseData?.data?.result_code === 102 ||
       /no\s*(bureau\s*)?record\s*found/i.test(String(errMsg));
     const err = new Error(errMsg);
     err.status = response.status;
@@ -517,19 +750,32 @@ async function fetchTransUnionCibilReport({
     throw err;
   }
 
-  return parseTransUnionCibilReport(responseData, {
-    mode: 'live',
-    referenceNumber: refNum,
-    fullName: `${resolvedNames.firstName} ${resolvedNames.lastName}`.trim(),
-    pan: cleanPan,
-    mobileNo: cleanPhone,
-  });
+  return selectedBureau === 'crif'
+    ? parseCrifCreditReport(responseData, {
+        mode: 'live',
+        referenceNumber: refNum,
+        fullName: `${resolvedNames.firstName} ${resolvedNames.lastName}`.trim(),
+        pan: cleanPan,
+        mobileNo: cleanPhone,
+      })
+    : parseTransUnionCibilReport(responseData, {
+        mode: 'live',
+        referenceNumber: refNum,
+        fullName: `${resolvedNames.firstName} ${resolvedNames.lastName}`.trim(),
+        pan: cleanPan,
+        mobileNo: cleanPhone,
+      });
 }
+
+// Backward-compatible alias
+const fetchTransUnionCibilReport = (args) => fetchCreditReport({ ...args, bureau: args?.bureau });
 
 module.exports = {
   DEFAULT_CONSENT_TEXT,
   getScoreBand,
   generateUniqueReferenceNumber,
   parseTransUnionCibilReport,
+  parseCrifCreditReport,
+  fetchCreditReport,
   fetchTransUnionCibilReport,
 };

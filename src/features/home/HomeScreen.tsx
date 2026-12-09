@@ -341,10 +341,18 @@ export const HomeScreen: React.FC = () => {
             {/* Profile Avatar */}
             <button
               onClick={() => navigate('/app/profile')}
-              className="w-9 h-9 rounded-full bg-gradient-to-tr from-akr-gold to-amber-200 text-black font-bold text-xs flex items-center justify-center shadow-sm select-none"
+              className="w-9 h-9 rounded-full bg-gradient-to-tr from-akr-gold to-amber-200 text-black font-bold text-xs flex items-center justify-center shadow-sm select-none overflow-hidden border border-akr-gold/50"
               aria-label="Profile"
             >
-              {firstName.charAt(0)}
+              {consumer?.avatarUrl ? (
+                <img
+                  src={consumer.avatarUrl}
+                  alt={consumer?.name || 'Profile'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                firstName.charAt(0)
+              )}
             </button>
           </div>
         </div>

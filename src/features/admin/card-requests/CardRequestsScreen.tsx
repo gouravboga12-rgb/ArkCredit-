@@ -86,16 +86,20 @@ export const CardRequestsScreen: React.FC = () => {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const handleGenerateCibilReport = async (targetReq: CardRequest) => {
+  const handleGenerateCibilReport = async (
+    targetReq: CardRequest,
+    bureau: 'crif' | 'transunion' = 'crif'
+  ) => {
     try {
       setIsGeneratingCibil(true);
-      const res = await adminApi.generateCardRequestCibil(targetReq.id);
+      const res = await adminApi.generateCardRequestCibil(targetReq.id, bureau);
       const updatedReq: CardRequest = {
         ...targetReq,
         ...res.cardRequest,
         ...(res.cibilReport
           ? {
               cibilReport: res.cibilReport,
+              cibilBureau: bureau,
               cibilScore: res.cibilReport.score,
               cibilScoreBand: res.cibilReport.scoreBand,
               cibilMode: res.cibilReport.mode,
@@ -109,12 +113,12 @@ export const CardRequestsScreen: React.FC = () => {
         setViewingRequest(updatedReq);
       }
       if (res.noRecord || !res.success) {
-        showToast(res.message || 'No bureau record found for these applicant inputs.');
+        showToast(res.message || `No ${bureau.toUpperCase()} bureau record found for these inputs.`);
       } else if (res.cibilReport) {
-        showToast(`CIBIL Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
+        showToast(`${bureau.toUpperCase()} Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to generate CIBIL report');
+      alert(err.message || 'Failed to generate credit report');
     } finally {
       setIsGeneratingCibil(false);
     }
@@ -704,9 +708,17 @@ export const CardRequestsScreen: React.FC = () => {
                       {/* Applicant & Contact */}
                       <td className="py-3.5 px-4 font-bold text-white">
                         <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-akr-gold/15 text-akr-gold font-bold flex items-center justify-center text-xs">
-                            {r.fullName.charAt(0)}
-                          </div>
+                          {r.profileImage ? (
+                            <img
+                              src={r.profileImage}
+                              alt={r.fullName}
+                              className="w-8 h-8 rounded-full object-cover border border-akr-gold/50 flex-shrink-0"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full bg-akr-gold/15 text-akr-gold font-bold flex items-center justify-center text-xs flex-shrink-0">
+                              {r.fullName.charAt(0)}
+                            </div>
+                          )}
                           <div>
                             <span>{r.fullName}</span>
                             <span className="block text-[11px] font-mono text-zinc-400 font-normal">
@@ -1023,9 +1035,17 @@ export const CardRequestsScreen: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-full bg-akr-gold/15 text-akr-gold font-bold flex items-center justify-center text-xs">
-                          {r.fullName.charAt(0)}
-                        </div>
+                        {r.profileImage ? (
+                          <img
+                            src={r.profileImage}
+                            alt={r.fullName}
+                            className="w-9 h-9 rounded-full object-cover border border-akr-gold/50 flex-shrink-0"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full bg-akr-gold/15 text-akr-gold font-bold flex items-center justify-center text-xs flex-shrink-0">
+                            {r.fullName.charAt(0)}
+                          </div>
+                        )}
                         <div>
                           <h4 className="text-sm font-bold text-white">{r.fullName}</h4>
                           <span className="text-[10px] font-mono text-zinc-400 block">{r.phone}</span>
@@ -1256,9 +1276,27 @@ export const CardRequestsScreen: React.FC = () => {
 
             {/* Applicant Profile Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[#18181D] border border-zinc-800">
-              <div>
-                <span className="text-[10px] uppercase text-zinc-500 font-bold block">Applicant Full Name</span>
-                <span className="font-bold text-white text-sm">{viewingRequest.fullName}</span>
+              <div className="sm:col-span-2 flex items-center gap-3 pb-2 border-b border-zinc-800/80">
+                {viewingRequest.profileImage ? (
+                  <img
+                    src={viewingRequest.profileImage}
+                    alt={viewingRequest.fullName}
+                    className="w-12 h-12 rounded-full object-cover border-2 border-akr-gold/60 flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-akr-gold/15 text-akr-gold font-bold flex items-center justify-center text-sm flex-shrink-0">
+                    {viewingRequest.fullName.charAt(0)}
+                  </div>
+                )}
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-500 font-bold block">Applicant Full Name</span>
+                  <span className="font-bold text-white text-sm">{viewingRequest.fullName}</span>
+                  {viewingRequest.dateOfBirth && (
+                    <span className="block text-[11px] font-mono text-zinc-400 mt-0.5">
+                      DOB: {viewingRequest.dateOfBirth}
+                    </span>
+                  )}
+                </div>
               </div>
               <div>
                 <span className="text-[10px] uppercase text-zinc-500 font-bold block">Contact Mobile</span>
@@ -2102,21 +2140,31 @@ export const CardRequestsScreen: React.FC = () => {
               <div className="space-y-4 text-left text-xs">
                 {/* Top Identity, PDF Actions & Refresh Bar */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#18181D] border border-zinc-800">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-white text-sm">{cibilViewingRequest.fullName}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
-                        {mode === 'live' ? 'Live Satmat Bureau' : 'Satmat PDF v7.2 Test Case'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                        ✓ Consent Recorded
-                      </span>
+                  <div className="flex items-center gap-3">
+                    {cibilViewingRequest.profileImage ? (
+                      <img
+                        src={cibilViewingRequest.profileImage}
+                        alt={cibilViewingRequest.fullName}
+                        className="w-11 h-11 rounded-full object-cover border-2 border-akr-gold/60 flex-shrink-0"
+                      />
+                    ) : null}
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-white text-sm">{cibilViewingRequest.fullName}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
+                          {report?.provider || (cibilViewingRequest.cibilBureau === 'transunion' ? 'TransUnion CIBIL' : 'CRIF High Mark')} • {mode === 'live' ? 'Live' : 'Test Case'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                          ✓ Consent Recorded
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-zinc-400">
+                        PAN: <strong className="text-zinc-200">{cibilViewingRequest.panNumber}</strong> • Mobile:{' '}
+                        <strong className="text-zinc-200">{cibilViewingRequest.phone}</strong>
+                        {cibilViewingRequest.dateOfBirth ? ` • DOB: ${cibilViewingRequest.dateOfBirth}` : ''} • Ref:{' '}
+                        <strong className="text-akr-gold">{cibilViewingRequest.referenceNumber}</strong>
+                      </p>
                     </div>
-                    <p className="text-[11px] font-mono text-zinc-400">
-                      PAN: <strong className="text-zinc-200">{cibilViewingRequest.panNumber}</strong> • Mobile:{' '}
-                      <strong className="text-zinc-200">{cibilViewingRequest.phone}</strong> • App Ref:{' '}
-                      <strong className="text-akr-gold">{cibilViewingRequest.referenceNumber}</strong>
-                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -2126,7 +2174,7 @@ export const CardRequestsScreen: React.FC = () => {
                           type="button"
                           onClick={() => openCibilReportPdf(cibilViewingRequest, report)}
                           className="px-3 py-2 rounded-xl bg-akr-gold hover:bg-amber-400 text-black font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                          title="Open formatted CIBIL report in PDF viewer"
+                          title="Open formatted Credit report in PDF viewer"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           <span>Open in PDF</span>
@@ -2135,7 +2183,7 @@ export const CardRequestsScreen: React.FC = () => {
                           type="button"
                           onClick={() => downloadCibilReportPdf(cibilViewingRequest, report)}
                           className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                          title="Download CIBIL report as PDF"
+                          title="Download Credit report as PDF"
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>Download PDF</span>
@@ -2144,12 +2192,22 @@ export const CardRequestsScreen: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
+                      onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'crif')}
                       disabled={isGeneratingCibil}
                       className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      title="Fetch CRIF High Mark report (₹18/hit)"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 text-akr-gold ${isGeneratingCibil ? 'animate-spin' : ''}`} />
-                      <span>{isGeneratingCibil ? 'Generating...' : report ? 'Refresh' : 'Generate CIBIL Report'}</span>
+                      <span>{isGeneratingCibil ? 'Fetching...' : 'CRIF (₹18)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'transunion')}
+                      disabled={isGeneratingCibil}
+                      className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      title="Fetch TransUnion CIBIL report (₹55/hit)"
+                    >
+                      <span>TransUnion (₹55)</span>
                     </button>
                   </div>
                 </div>
@@ -2162,23 +2220,33 @@ export const CardRequestsScreen: React.FC = () => {
                         {cibilViewingRequest.cibilStatus === 'no_record'
                           ? 'No Bureau Record Found (New-to-Credit / Mismatch)'
                           : cibilViewingRequest.cibilStatus === 'error'
-                            ? 'CIBIL Fetch Failed'
-                            : 'No CIBIL Credit Report Generated Yet'}
+                            ? 'Credit Report Fetch Failed'
+                            : 'No Credit Bureau Report Generated Yet'}
                       </h4>
                       <p className="text-xs text-zinc-400 mt-1 max-w-md mx-auto">
                         {cibilViewingRequest.cibilErrorMessage
                           ? cibilViewingRequest.cibilErrorMessage
-                          : 'This application was submitted before CIBIL integration or has no bureau report attached. Click below to run the TransUnion CIBIL check now.'}
+                          : 'Click below to pull a live CRIF High Mark (₹18) or TransUnion CIBIL (₹55) report.'}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
-                      disabled={isGeneratingCibil}
-                      className="px-4 py-2 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light cursor-pointer disabled:opacity-50"
-                    >
-                      {isGeneratingCibil ? 'Generating CIBIL Report...' : 'Generate TransUnion CIBIL Report'}
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'crif')}
+                        disabled={isGeneratingCibil}
+                        className="px-4 py-2 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light cursor-pointer disabled:opacity-50"
+                      >
+                        {isGeneratingCibil ? 'Fetching Report...' : 'Pull CRIF Report (₹18)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'transunion')}
+                        disabled={isGeneratingCibil}
+                        className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-semibold text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        Pull TransUnion (₹55)
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <>

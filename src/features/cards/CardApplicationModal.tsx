@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   FileCheck,
   X,
+  Camera,
 } from 'lucide-react';
 import { CardType, CardRequest } from '../../core/types';
 import { consumerApi } from '../../core/api';
@@ -37,6 +38,9 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
 
   // Form State
   const [fullName, setFullName] = useState(consumer?.name || '');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [profileImage, setProfileImage] = useState<string>(consumer?.avatarUrl || '');
+  const [profileUploading, setProfileUploading] = useState(false);
   const [phone, setPhone] = useState(consumer?.mobile || '');
   const [email, setEmail] = useState(consumer?.email || '');
   const [address, setAddress] = useState(consumer?.address || '');
@@ -57,6 +61,53 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   if (!card) return null;
+
+  const compressImageToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(reader.result as string);
+        img.onload = () => {
+          const maxDim = 320;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 320, img.height || 320));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve(reader.result as string);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result as string;
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleProfileImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    try {
+      setProfileUploading(true);
+      try {
+        const s3Url = await consumerApi.uploadProfileImage(file);
+        if (s3Url) {
+          setProfileImage(s3Url);
+          return;
+        }
+      } catch {
+        // Fallback to compressed inline image if S3 upload isn't available
+      }
+      const compressed = await compressImageToDataUrl(file);
+      setProfileImage(compressed);
+    } catch (err: any) {
+      setError(err.message || 'Could not process profile photo.');
+    } finally {
+      setProfileUploading(false);
+    }
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -85,7 +136,21 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
     // Validations
     const nameParts = fullName.trim().split(/\s+/).filter(Boolean);
     if (nameParts.length < 2 || fullName.trim().length < 3) {
-      setError('Please enter both First Name and Last Name as printed on your PAN card (for accurate CIBIL check).');
+      setError('Please enter both First Name and Last Name as printed on your PAN card (for accurate Credit Bureau check).');
+      return;
+    }
+    if (!dateOfBirth) {
+      setError('Please enter your Date of Birth as printed on your PAN card.');
+      return;
+    }
+    const dobDate = new Date(dateOfBirth);
+    const ageYears = (Date.now() - dobDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    if (Number.isNaN(dobDate.getTime()) || ageYears < 18 || ageYears > 100) {
+      setError('Applicant must be at least 18 years old with a valid Date of Birth.');
+      return;
+    }
+    if (!profileImage) {
+      setError('Please upload your Profile Photo so it can be verified and updated on your account.');
       return;
     }
     const cleanPhone = phone.trim().replace(/\D/g, '');
@@ -123,6 +188,8 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
         cardTypeId: card.id,
         cardTypeName: card.name,
         fullName: fullName.trim(),
+        dateOfBirth,
+        profileImage,
         phone: cleanPhone,
         email: email.trim() || undefined,
         address: address.trim(),
@@ -176,10 +243,51 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
 
         {/* Section 1: Basic Applicant Details */}
         <div className="space-y-3">
-          <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5 text-zinc-400">
+          <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 text-zinc-400">
             <User className="w-3.5 h-3.5 text-akr-gold" />
-            <span>1. Personal & Contact Details</span>
+            <span>1. Personal, Photo & Contact Details</span>
           </h4>
+
+          {/* Profile Image Upload */}
+          <div className="p-3 rounded-xl bg-[#16161B] border border-zinc-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {profileImage ? (
+                <img
+                  src={profileImage}
+                  alt="Applicant Profile"
+                  className="w-12 h-12 rounded-full object-cover border-2 border-akr-gold/60 flex-shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-400 flex items-center justify-center flex-shrink-0">
+                  <Camera className="w-5 h-5" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-white block">
+                  Applicant Profile Photo *
+                </span>
+                <span className="text-[10px] text-zinc-400 block truncate">
+                  {profileUploading
+                    ? 'Uploading profile photo...'
+                    : profileImage
+                      ? 'Photo ready — will update your AKR profile'
+                      : 'Upload clear passport/selfie photo (JPG/PNG)'}
+                </span>
+              </div>
+            </div>
+
+            <label className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer flex-shrink-0">
+              <Camera className="w-3.5 h-3.5" />
+              <span>{profileUploading ? 'Uploading...' : profileImage ? 'Change Photo' : 'Upload Photo'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleProfileImageUpload}
+                className="hidden"
+                disabled={profileUploading}
+              />
+            </label>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -212,7 +320,23 @@ export const CardApplicationModal: React.FC<CardApplicationModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">
+                Date of Birth (as on PAN) *
+              </label>
+              <div className="relative">
+                <input
+                  type="date"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                  max={new Date(Date.now() - 18 * 365.25 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}
+                  className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl px-3 py-2.5 text-xs outline-none focus:border-akr-gold font-mono [color-scheme:dark]"
+                  required
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">
                 Email Address
