@@ -369,3 +369,61 @@ export function applyPaymentToPlan(
     updatedAt: new Date().toISOString(),
   };
 }
+
+export interface ItvSummary {
+  cardLimit: number;
+  itvPercent: number;
+  usableLimit: number;
+  usedAmount: number;
+  availableCredit: number;
+  usagePercent: number;
+}
+
+/**
+ * Normalizes an admin-controlled ITV purchase percentage (1-100%).
+ */
+export function normalizeItvPercent(value?: number | string | null, fallback = 100): number {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) {
+    return fallback;
+  }
+  return Math.min(100, Math.max(1, Math.round(num)));
+}
+
+/**
+ * Computes the usable ITV purchase cap from the card's total limit and ITV percentage.
+ */
+export function calculateUsableItvLimit(creditLimit?: number, itvLimitPercent?: number | null): number {
+  const limit = Math.max(0, Number(creditLimit) || 0);
+  const pct = normalizeItvPercent(itvLimitPercent, 100);
+  return Math.max(0, Math.round((limit * pct) / 100));
+}
+
+/**
+ * Computes Card Limit, ITV Limit (%), Usable Cap, Available Balance, and separate Usage (%).
+ */
+export function calculateItvSummary(
+  creditLimit?: number,
+  itvLimitPercent?: number | null,
+  usedAmount?: number
+): ItvSummary {
+  const cardLimit = Math.max(0, Number(creditLimit) || 0);
+  const itvPercent = normalizeItvPercent(itvLimitPercent, 100);
+  const usableLimit = calculateUsableItvLimit(cardLimit, itvPercent);
+  const used = Math.max(0, Number(usedAmount) || 0);
+  const availableCredit = Math.max(0, usableLimit - used);
+  const usagePercent = usableLimit > 0 ? Math.min(100, Math.round((used / usableLimit) * 100)) : 0;
+
+  return {
+    cardLimit,
+    itvPercent,
+    usableLimit,
+    usedAmount: used,
+    availableCredit,
+    usagePercent,
+  };
+}
+

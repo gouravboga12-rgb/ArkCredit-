@@ -34,7 +34,7 @@ import { useStore } from '../../../store';
 import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
 import { DuesPlan, PlanType, Consumer, PlanCategory } from '../../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../../core/formatters';
-import { calculatePlanOverdue } from '../../../core/domain';
+import { calculatePlanOverdue, calculateItvSummary } from '../../../core/domain';
 import {
   adminDuesPlanFormSchema,
   AdminDuesPlanFormData,
@@ -1222,14 +1222,27 @@ export const DuesManagementScreen: React.FC = () => {
             const adjustedOutstanding = editingPlan
               ? Math.max(0, consumerOutstanding - (Number(editingPlan.outstandingAmount) || 0))
               : consumerOutstanding;
-            const availableCredit = Math.max(0, consumerCreditLimit - adjustedOutstanding);
+            const itv = calculateItvSummary(consumerCreditLimit, targetConsumer.itvLimitPercent, adjustedOutstanding);
+            const availableCredit = itv.availableCredit;
             const principalNum = Number(principal) || 0;
             const isLimitExceeded = principalNum > availableCredit;
             const shortfall = Math.max(0, principalNum - availableCredit);
-            const recommendedLimit = adjustedOutstanding + principalNum;
+            const recommendedLimit = Math.ceil(((adjustedOutstanding + principalNum) * 100) / itv.itvPercent);
+            const isSuspended =
+              !editingPlan &&
+              (targetConsumer.cardStatus === 'suspended' ||
+                targetConsumer.status === 'blocked' ||
+                targetConsumer.status === 'inactive');
 
             return (
               <div className="space-y-3">
+                {isSuspended && (
+                  <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/70 text-amber-200 text-xs">
+                    <strong className="text-white block">Privilege Card Suspended / Blocked</strong>
+                    <span className="text-[11px]">New EMI assignments are blocked until reactivated in Card Requests.</span>
+                  </div>
+                )}
+
                 {/* Account Header with Limit Metrics */}
                 <div className="p-3 rounded-xl bg-gradient-to-b from-[#18181C] to-[#121215] border border-zinc-800 space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
@@ -1253,11 +1266,15 @@ export const DuesManagementScreen: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* 3 Metric Pills: Total Limit | Active Dues | Available Balance */}
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-zinc-800 text-center">
+                  {/* Metric Pills: Card Limit | ITV Cap | Active Dues | Available Balance */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-zinc-800 text-center">
                     <div className="p-2 rounded-lg bg-black/40 border border-zinc-800">
-                      <span className="text-[9px] uppercase tracking-wider text-zinc-400 block font-medium">Credit Limit</span>
+                      <span className="text-[9px] uppercase tracking-wider text-zinc-400 block font-medium">Card Limit</span>
                       <span className="text-xs font-bold text-white font-mono">{formatCurrency(consumerCreditLimit)}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-black/40 border border-sky-500/30">
+                      <span className="text-[9px] uppercase tracking-wider text-sky-400 block font-medium">ITV Limit ({itv.itvPercent}%)</span>
+                      <span className="text-xs font-bold text-sky-300 font-mono">{formatCurrency(itv.usableLimit)}</span>
                     </div>
                     <div className="p-2 rounded-lg bg-black/40 border border-zinc-800">
                       <span className="text-[9px] uppercase tracking-wider text-zinc-400 block font-medium">Active Dues</span>
@@ -1726,19 +1743,29 @@ export const DuesManagementScreen: React.FC = () => {
             const adjustedOutstanding = editingPlan
               ? Math.max(0, consumerOutstanding - (Number(editingPlan.outstandingAmount) || 0))
               : consumerOutstanding;
-            const availableCredit = Math.max(0, consumerCreditLimit - adjustedOutstanding);
+            const itv = calculateItvSummary(consumerCreditLimit, targetConsumer?.itvLimitPercent, adjustedOutstanding);
+            const availableCredit = itv.availableCredit;
             const principalNum = Number(principal) || 0;
             const isLimitExceeded = Boolean(targetConsumer && principalNum > availableCredit);
+            const isSuspended = Boolean(
+              targetConsumer &&
+                !editingPlan &&
+                (targetConsumer.cardStatus === 'suspended' ||
+                  targetConsumer.status === 'blocked' ||
+                  targetConsumer.status === 'inactive')
+            );
 
             return (
               <div className="pt-3">
                 <GoldButton
                   type="submit"
-                  disabled={isLimitExceeded || isSubmitting}
+                  disabled={isLimitExceeded || isSuspended || isSubmitting}
                   isLoading={isSubmitting}
                 >
-                  {isLimitExceeded
-                    ? `Cannot Assign — Exceeds Credit Limit (${formatCurrency(availableCredit)} Available)`
+                  {isSuspended
+                    ? 'Cannot Assign — Card Suspended / Blocked'
+                    : isLimitExceeded
+                    ? `Cannot Assign — Exceeds ITV Limit (${formatCurrency(availableCredit)} Available)`
                     : editingPlan
                     ? 'Save Changes'
                     : 'Create & Assign Plan'}

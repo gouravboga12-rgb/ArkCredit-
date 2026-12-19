@@ -37,6 +37,8 @@ import {
 import { adminApi } from '../../../core/api';
 import { CardRequest, CardRequestStatus, Consumer, DuesPlan } from '../../../core/types';
 import { formatCurrency, formatDateTimeIST, formatDateOnlyIST } from '../../../core/formatters';
+import { calculateItvSummary, calculateUsableItvLimit, normalizeItvPercent } from '../../../core/domain';
+import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
 import { useStore } from '../../../store';
 import { Modal, StatusBadge, GoldButton, Skeleton } from '../../../components/ui';
 import { openCibilReportPdf, downloadCibilReportPdf } from '../../../utils/cibilPdf';
@@ -68,13 +70,49 @@ export const CardRequestsScreen: React.FC = () => {
 
   // Approval / Suspend / Reactivate / Edit Limit Forms
   const [creditLimit, setCreditLimit] = useState<number>(50000);
+  const [approveItvPercent, setApproveItvPercent] = useState<number>(50);
   const [adminRemarks, setAdminRemarks] = useState<string>('');
   const [suspendReason, setSuspendReason] = useState<string>('');
   const [reactivateLimit, setReactivateLimit] = useState<number>(50000);
+  const [reactivateItvPercent, setReactivateItvPercent] = useState<number>(50);
   const [reactivateRemarks, setReactivateRemarks] = useState<string>('');
   const [editLimitValue, setEditLimitValue] = useState<number>(50000);
+  const [editItvPercent, setEditItvPercent] = useState<number>(100);
   const [editLimitRemarks, setEditLimitRemarks] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
+
+  const openApproveModal = (r: CardRequest, initialLimit = 50000, initialRemarks?: string) => {
+    setApprovingRequest(r);
+    setCreditLimit(initialLimit);
+    setApproveItvPercent(normalizeItvPercent(r.itvLimitPercent, 50));
+    setAdminRemarks(initialRemarks || `Approved for ${r.cardTypeName}. KYC verified.`);
+  };
+
+  const openEditLimitModal = (r: CardRequest) => {
+    const matched = consumers.find(
+      (c) =>
+        (r.consumerId && c.id === r.consumerId) ||
+        c.mobile === r.phone ||
+        (r.email && c.email?.toLowerCase() === r.email.toLowerCase())
+    );
+    setEditingLimitRequest(r);
+    setEditLimitValue(r.creditLimitApproved || matched?.creditLimit || 50000);
+    setEditItvPercent(normalizeItvPercent(r.itvLimitPercent ?? matched?.itvLimitPercent, 100));
+    setEditLimitRemarks('');
+  };
+
+  const openReactivateModal = (r: CardRequest) => {
+    const matched = consumers.find(
+      (c) =>
+        (r.consumerId && c.id === r.consumerId) ||
+        c.mobile === r.phone ||
+        (r.email && c.email?.toLowerCase() === r.email.toLowerCase())
+    );
+    setReactivatingRequest(r);
+    setReactivateLimit(r.creditLimitApproved || matched?.creditLimit || 50000);
+    setReactivateItvPercent(normalizeItvPercent(r.itvLimitPercent ?? matched?.itvLimitPercent, 50));
+    setReactivateRemarks('Privilege Card reactivated. Credit line restored.');
+  };
 
   // Feedback Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -86,25 +124,22 @@ export const CardRequestsScreen: React.FC = () => {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const handleGenerateCibilReport = async (
-    targetReq: CardRequest,
-    bureau: 'crif' | 'transunion' = 'crif'
-  ) => {
+  const handleGenerateCibilReport = async (targetReq: CardRequest) => {
     try {
       setIsGeneratingCibil(true);
-      const res = await adminApi.generateCardRequestCibil(targetReq.id, bureau);
+      const res = await adminApi.generateCardRequestCibil(targetReq.id);
       const updatedReq: CardRequest = {
         ...targetReq,
         ...res.cardRequest,
         ...(res.cibilReport
           ? {
-              cibilReport: res.cibilReport,
-              cibilBureau: bureau,
-              cibilScore: res.cibilReport.score,
-              cibilScoreBand: res.cibilReport.scoreBand,
-              cibilMode: res.cibilReport.mode,
-              cibilReferenceNumber: res.cibilReport.referenceNumber,
-            }
+            cibilReport: res.cibilReport,
+            cibilBureau: 'crif',
+            cibilScore: res.cibilReport.score,
+            cibilScoreBand: res.cibilReport.scoreBand,
+            cibilMode: res.cibilReport.mode,
+            cibilReferenceNumber: res.cibilReport.referenceNumber,
+          }
           : {}),
       };
       setRequests((prev) => prev.map((item) => (item.id === targetReq.id ? updatedReq : item)));
@@ -113,9 +148,9 @@ export const CardRequestsScreen: React.FC = () => {
         setViewingRequest(updatedReq);
       }
       if (res.noRecord || !res.success) {
-        showToast(res.message || `No ${bureau.toUpperCase()} bureau record found for these inputs.`);
+        showToast(res.message || 'No CRIF bureau record found for these inputs.');
       } else if (res.cibilReport) {
-        showToast(`${bureau.toUpperCase()} Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
+        showToast(`CRIF Report generated for ${targetReq.fullName} — Score: ${res.cibilReport.score}`);
       }
     } catch (err: any) {
       alert(err.message || 'Failed to generate credit report');
@@ -232,15 +267,30 @@ export const CardRequestsScreen: React.FC = () => {
 
   const handleApprove = async () => {
     if (!approvingRequest) return;
+    const finalLimit = creditLimit || 50000;
+    const finalItv = normalizeItvPercent(approveItvPercent, 50);
+    const usableCap = calculateUsableItvLimit(finalLimit, finalItv);
     try {
       setIsProcessing(true);
       await adminApi.updateCardRequestStatus(approvingRequest.id, {
         status: 'approved',
         remarks: adminRemarks.trim() || 'KYC verified and approved. Card issuance initiated.',
-        creditLimit: creditLimit || 100000,
+        creditLimit: finalLimit,
+        itvLimitPercent: finalItv,
       });
 
-      showToast(`Card application ${approvingRequest.referenceNumber} Approved with ₹${creditLimit.toLocaleString('en-IN')} limit!`);
+      broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
+        consumerId: approvingRequest.consumerId,
+        mobile: approvingRequest.phone,
+        creditLimit: finalLimit,
+        itvLimitPercent: finalItv,
+        cardApproved: true,
+        cardStatus: 'approved',
+      });
+
+      showToast(
+        `Card Approved! Limit: ₹${finalLimit.toLocaleString('en-IN')} • ITV: ${finalItv}% (Max Usable: ₹${usableCap.toLocaleString('en-IN')})`
+      );
       setApprovingRequest(null);
       setAdminRemarks('');
       await loadRequests();
@@ -260,7 +310,14 @@ export const CardRequestsScreen: React.FC = () => {
         remarks: suspendReason.trim() || 'Privilege Card suspended by store administration. New EMI plans blocked.',
       });
 
-      showToast(`Privilege Card for ${suspendingRequest.fullName} has been SUSPENDED.`);
+      broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
+        consumerId: suspendingRequest.consumerId,
+        mobile: suspendingRequest.phone,
+        cardApproved: false,
+        cardStatus: 'suspended',
+      });
+
+      showToast(`Privilege Card for ${suspendingRequest.fullName} has been SUSPENDED (User login remains active).`);
       setSuspendingRequest(null);
       setSuspendReason('');
       await loadRequests();
@@ -276,13 +333,26 @@ export const CardRequestsScreen: React.FC = () => {
     try {
       setIsProcessing(true);
       const targetLimit = reactivateLimit || reactivatingRequest.creditLimitApproved || 50000;
+      const targetItv = normalizeItvPercent(reactivateItvPercent, 50);
       await adminApi.updateCardRequestStatus(reactivatingRequest.id, {
         status: 'approved',
         remarks: reactivateRemarks.trim() || 'Privilege Card reactivated. Credit line restored.',
         creditLimit: targetLimit,
+        itvLimitPercent: targetItv,
       });
 
-      showToast(`Privilege Card for ${reactivatingRequest.fullName} REACTIVATED with ₹${targetLimit.toLocaleString('en-IN')} limit!`);
+      broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
+        consumerId: reactivatingRequest.consumerId,
+        mobile: reactivatingRequest.phone,
+        creditLimit: targetLimit,
+        itvLimitPercent: targetItv,
+        cardApproved: true,
+        cardStatus: 'approved',
+      });
+
+      showToast(
+        `Card REACTIVATED for ${reactivatingRequest.fullName} — ₹${targetLimit.toLocaleString('en-IN')} (${targetItv}% ITV)`
+      );
       setReactivatingRequest(null);
       setReactivateRemarks('');
       await loadRequests();
@@ -311,9 +381,12 @@ export const CardRequestsScreen: React.FC = () => {
       ? consumerActivePlans.reduce((sum, p) => sum + (p.outstandingAmount || 0), 0)
       : (targetConsumer?.totalOutstanding ?? editingLimitRequest.consumerOutstanding ?? 0);
 
-    if (totalOutstanding > 0 && editLimitValue < totalOutstanding) {
+    const normalizedItv = normalizeItvPercent(editItvPercent, 100);
+    const newUsableLimit = calculateUsableItvLimit(editLimitValue, normalizedItv);
+
+    if (totalOutstanding > 0 && newUsableLimit < totalOutstanding) {
       alert(
-        `Cannot reduce card limit to ₹${editLimitValue.toLocaleString('en-IN')}! The customer currently has ₹${totalOutstanding.toLocaleString('en-IN')} in active utilized EMI debt (${consumerActivePlans.length || 1} plan(s)) that still must be paid. Minimum allowable limit is ₹${totalOutstanding.toLocaleString('en-IN')}.`
+        `Cannot reduce usable ITV limit to ₹${newUsableLimit.toLocaleString('en-IN')} (${normalizedItv}% of ₹${editLimitValue.toLocaleString('en-IN')})! The customer currently has ₹${totalOutstanding.toLocaleString('en-IN')} in active utilized EMI debt (${consumerActivePlans.length || 1} plan(s)) that still must be paid.`
       );
       return;
     }
@@ -322,29 +395,35 @@ export const CardRequestsScreen: React.FC = () => {
       setIsProcessing(true);
       await adminApi.updateCardRequestCreditLimit(editingLimitRequest.id, {
         creditLimit: editLimitValue,
-        remarks: editLimitRemarks.trim() || `Card limit updated to ₹${editLimitValue.toLocaleString('en-IN')}`,
+        itvLimitPercent: normalizedItv,
+        remarks:
+          editLimitRemarks.trim() ||
+          `Card limit updated to ₹${editLimitValue.toLocaleString('en-IN')} with ${normalizedItv}% ITV Limit (Max usable: ₹${newUsableLimit.toLocaleString('en-IN')})`,
       });
 
       setRequests((prev) =>
         prev.map((item) =>
           item.id === editingLimitRequest.id
-            ? { ...item, creditLimitApproved: editLimitValue }
+            ? { ...item, creditLimitApproved: editLimitValue, itvLimitPercent: normalizedItv }
             : item
         )
       );
 
       window.dispatchEvent(
         new CustomEvent('akr_limit_updated', {
-          detail: { requestId: editingLimitRequest.id, creditLimit: editLimitValue },
+          detail: { requestId: editingLimitRequest.id, creditLimit: editLimitValue, itvLimitPercent: normalizedItv },
         })
       );
-      window.dispatchEvent(
-        new CustomEvent('akr_consumer_realtime_update', {
-          detail: { creditLimit: editLimitValue },
-        })
-      );
+      broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
+        consumerId,
+        mobile: editingLimitRequest.phone,
+        creditLimit: editLimitValue,
+        itvLimitPercent: normalizedItv,
+      });
 
-      showToast(`Credit limit updated to ₹${editLimitValue.toLocaleString('en-IN')} for ${editingLimitRequest.fullName}!`);
+      showToast(
+        `Updated ${editingLimitRequest.fullName}: Limit ₹${editLimitValue.toLocaleString('en-IN')} • ITV ${normalizedItv}% (Usable: ₹${newUsableLimit.toLocaleString('en-IN')})`
+      );
       setEditingLimitRequest(null);
       setEditLimitRemarks('');
       await loadRequests();
@@ -564,10 +643,9 @@ export const CardRequestsScreen: React.FC = () => {
               onClick={() => setDatePreset(preset.id)}
               className={`
                 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all select-none
-                ${
-                  datePreset === preset.id
-                    ? 'bg-akr-gold text-black shadow-md'
-                    : 'bg-[#18181B] text-zinc-300 hover:text-white hover:bg-zinc-800 border border-zinc-700/60'
+                ${datePreset === preset.id
+                  ? 'bg-akr-gold text-black shadow-md'
+                  : 'bg-[#18181B] text-zinc-300 hover:text-white hover:bg-zinc-800 border border-zinc-700/60'
                 }
               `}
             >
@@ -789,15 +867,14 @@ export const CardRequestsScreen: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setCibilViewingRequest(r)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
-                              r.cibilScore >= 750
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${r.cibilScore >= 750
                                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
                                 : r.cibilScore >= 700
                                   ? 'bg-amber-500/15 border-amber-500/40 text-akr-gold hover:bg-amber-500/25'
                                   : r.cibilScore >= 650
                                     ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
                                     : 'bg-red-500/15 border-red-500/40 text-red-300 hover:bg-red-500/25'
-                            }`}
+                              }`}
                             title="Click to inspect full CIBIL Credit Report"
                           >
                             <Gauge className="w-3.5 h-3.5" />
@@ -854,22 +931,23 @@ export const CardRequestsScreen: React.FC = () => {
                               <span>Approved</span>
                             </span>
                             {r.creditLimitApproved ? (
-                              <div className="flex items-center gap-1 mt-0.5">
-                                <span className="text-[10px] text-zinc-400 font-mono">
-                                  Limit: {formatCurrency(r.creditLimitApproved)}
+                              <div className="mt-0.5 space-y-0.5">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] text-zinc-400 font-mono">
+                                    Limit: {formatCurrency(r.creditLimitApproved)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditLimitModal(r)}
+                                    className="text-[10px] text-akr-gold hover:text-amber-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
+                                    title="Edit Card Limit & ITV %"
+                                  >
+                                    (Edit)
+                                  </button>
+                                </div>
+                                <span className="block text-[10px] text-sky-300 font-mono">
+                                  ITV: {normalizeItvPercent(r.itvLimitPercent, 100)}% ({formatCurrency(calculateUsableItvLimit(r.creditLimitApproved, r.itvLimitPercent ?? 100))})
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingLimitRequest(r);
-                                    setEditLimitValue(r.creditLimitApproved || 50000);
-                                    setEditLimitRemarks('');
-                                  }}
-                                  className="text-[10px] text-akr-gold hover:text-amber-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
-                                  title="Edit Card Limit"
-                                >
-                                  (Edit)
-                                </button>
                               </div>
                             ) : null}
                           </div>
@@ -880,22 +958,23 @@ export const CardRequestsScreen: React.FC = () => {
                               <Ban className="w-3 h-3 text-amber-400" />
                               <span>Suspended</span>
                             </span>
-                            <div className="flex items-center gap-1 mt-0.5">
-                              <span className="text-[10px] text-zinc-400 font-mono">
-                                Limit: {formatCurrency(r.creditLimitApproved || 50000)}
+                            <div className="mt-0.5 space-y-0.5">
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-zinc-400 font-mono">
+                                  Limit: {formatCurrency(r.creditLimitApproved || 50000)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditLimitModal(r)}
+                                  className="text-[10px] text-akr-gold hover:text-amber-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
+                                  title="Edit Card Limit & ITV %"
+                                >
+                                  (Edit)
+                                </button>
+                              </div>
+                              <span className="block text-[10px] text-sky-300 font-mono">
+                                ITV: {normalizeItvPercent(r.itvLimitPercent, 100)}% ({formatCurrency(calculateUsableItvLimit(r.creditLimitApproved || 50000, r.itvLimitPercent ?? 100))})
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingLimitRequest(r);
-                                  setEditLimitValue(r.creditLimitApproved || 50000);
-                                  setEditLimitRemarks('');
-                                }}
-                                className="text-[10px] text-akr-gold hover:text-amber-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
-                                title="Edit Card Limit"
-                              >
-                                (Edit)
-                              </button>
                             </div>
                             <span className="block text-[10px] text-zinc-500 mt-0.5 font-mono">
                               New EMIs blocked
@@ -927,22 +1006,18 @@ export const CardRequestsScreen: React.FC = () => {
                             type="button"
                             onClick={() => setCibilViewingRequest(r)}
                             className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                            title="View Full TransUnion CIBIL Report"
+                            title="View Full CRIF Credit Report"
                           >
                             <Gauge className="w-3.5 h-3.5" />
-                            <span>CIBIL Report</span>
+                            <span>CRIF Report</span>
                           </button>
 
                           {(isApproved || isSuspended) && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingLimitRequest(r);
-                                setEditLimitValue(r.creditLimitApproved || 50000);
-                                setEditLimitRemarks('');
-                              }}
+                              onClick={() => openEditLimitModal(r)}
                               className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold hover:text-amber-300 text-xs font-semibold transition-all flex items-center gap-1 shadow-sm cursor-pointer"
-                              title="Edit Card Limit (Increase or Decrease Dynamically)"
+                              title="Edit Card Limit & ITV Limit %"
                             >
                               <Sliders className="w-3.5 h-3.5 text-akr-gold" />
                               <span>Edit Limit</span>
@@ -967,11 +1042,7 @@ export const CardRequestsScreen: React.FC = () => {
                           {isSuspended && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setReactivatingRequest(r);
-                                setReactivateLimit(r.creditLimitApproved || 50000);
-                                setReactivateRemarks('Privilege Card reactivated. Credit line restored.');
-                              }}
+                              onClick={() => openReactivateModal(r)}
                               className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition-all flex items-center gap-1 shadow-sm"
                               title="Reactivate Privilege Card"
                             >
@@ -984,11 +1055,7 @@ export const CardRequestsScreen: React.FC = () => {
                             <>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setApprovingRequest(r);
-                                  setCreditLimit(150000);
-                                  setAdminRemarks(`Approved for ${r.cardTypeName}. KYC verified.`);
-                                }}
+                                onClick={() => openApproveModal(r, 50000)}
                                 className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1"
                                 title="Approve & Initiate Card"
                               >
@@ -1160,13 +1227,9 @@ export const CardRequestsScreen: React.FC = () => {
                     {(isApproved || isSuspended) && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingLimitRequest(r);
-                          setEditLimitValue(r.creditLimitApproved || 50000);
-                          setEditLimitRemarks('');
-                        }}
+                        onClick={() => openEditLimitModal(r)}
                         className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold text-xs font-semibold flex items-center gap-1 shadow-sm"
-                        title="Edit Card Limit"
+                        title="Edit Card Limit & ITV %"
                       >
                         <Sliders className="w-3.5 h-3.5 text-akr-gold" />
                         <span>Limit</span>
@@ -1190,11 +1253,7 @@ export const CardRequestsScreen: React.FC = () => {
                     {isSuspended && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setReactivatingRequest(r);
-                          setReactivateLimit(r.creditLimitApproved || 50000);
-                          setReactivateRemarks('Privilege Card reactivated. Credit line restored.');
-                        }}
+                        onClick={() => openReactivateModal(r)}
                         className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1"
                       >
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
@@ -1206,11 +1265,7 @@ export const CardRequestsScreen: React.FC = () => {
                       <>
                         <button
                           type="button"
-                          onClick={() => {
-                            setApprovingRequest(r);
-                            setCreditLimit(150000);
-                            setAdminRemarks(`Approved for ${r.cardTypeName}. KYC verified.`);
-                          }}
+                          onClick={() => openApproveModal(r, 50000)}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -1266,8 +1321,8 @@ export const CardRequestsScreen: React.FC = () => {
                     viewingRequest.status === 'approved'
                       ? 'Clear'
                       : viewingRequest.status === 'rejected'
-                      ? 'Inactive'
-                      : 'Due Soon'
+                        ? 'Inactive'
+                        : 'Due Soon'
                   }
                   size="sm"
                 />
@@ -1371,7 +1426,7 @@ export const CardRequestsScreen: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-[#18181D] border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <span className="text-[10px] uppercase text-zinc-500 font-bold block">
-                  TransUnion CIBIL Credit Assessment
+                  CRIF High Mark Credit Assessment
                 </span>
                 {viewingRequest.cibilScore ? (
                   <div className="flex items-center gap-2 mt-1">
@@ -1413,7 +1468,12 @@ export const CardRequestsScreen: React.FC = () => {
                 <p className="text-zinc-300 italic">{viewingRequest.adminRemarks}</p>
                 {viewingRequest.creditLimitApproved && (
                   <p className="text-akr-gold font-bold mt-1">
-                    Approved Credit Limit: {formatCurrency(viewingRequest.creditLimitApproved)}
+                    Approved Card Limit: {formatCurrency(viewingRequest.creditLimitApproved)} • ITV Limit:{' '}
+                    {normalizeItvPercent(viewingRequest.itvLimitPercent, 100)}% (Max Usable:{' '}
+                    {formatCurrency(
+                      calculateUsableItvLimit(viewingRequest.creditLimitApproved, viewingRequest.itvLimitPercent ?? 100)
+                    )}
+                    )
                   </p>
                 )}
               </div>
@@ -1436,9 +1496,7 @@ export const CardRequestsScreen: React.FC = () => {
                     onClick={() => {
                       const r = viewingRequest;
                       setViewingRequest(null);
-                      setApprovingRequest(r);
-                      setCreditLimit(150000);
-                      setAdminRemarks(`Approved for ${r.cardTypeName}. KYC verified.`);
+                      openApproveModal(r, 50000);
                     }}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5"
                   >
@@ -1483,11 +1541,10 @@ export const CardRequestsScreen: React.FC = () => {
                     key={presetAmt}
                     type="button"
                     onClick={() => setCreditLimit(presetAmt)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                      creditLimit === presetAmt
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${creditLimit === presetAmt
                         ? 'bg-akr-gold text-black shadow-sm'
                         : 'bg-[#18181B] border border-zinc-700 text-zinc-300 hover:border-akr-gold'
-                    }`}
+                      }`}
                   >
                     ₹{presetAmt.toLocaleString('en-IN')}
                   </button>
@@ -1504,6 +1561,53 @@ export const CardRequestsScreen: React.FC = () => {
               <span className="text-[10px] text-zinc-500 mt-0.5 block">
                 Assign a limit between ₹20,000 and ₹1,00,000 based on applicant profile.
               </span>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-zinc-400 uppercase">
+                  ITV Limit (% Purchase Cap) *
+                </label>
+                <span className="text-[10px] text-sky-400 font-bold">
+                  Usable: {formatCurrency(calculateUsableItvLimit(creditLimit, approveItvPercent))}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {[25, 50, 60, 75, 100].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setApproveItvPercent(pct)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
+                      approveItvPercent === pct
+                        ? 'bg-sky-400 text-black shadow-sm'
+                        : 'bg-[#18181B] border border-zinc-700 text-zinc-300 hover:border-sky-400'
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={approveItvPercent}
+                  onChange={(e) => setApproveItvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                  className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-3 pr-8 py-2.5 text-xs outline-none focus:border-sky-400 font-mono font-bold"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-xs">%</span>
+              </div>
+
+              <div className="mt-2 p-2.5 rounded-xl bg-sky-950/30 border border-sky-500/30 text-[11px] text-sky-200 flex items-center justify-between">
+                <span>Customer Purchase Cap ({approveItvPercent}% of Card Limit):</span>
+                <strong className="font-mono text-sky-300 text-xs">
+                  {formatCurrency(calculateUsableItvLimit(creditLimit, approveItvPercent))}
+                </strong>
+              </div>
             </div>
 
             <div>
@@ -1684,6 +1788,44 @@ export const CardRequestsScreen: React.FC = () => {
             </div>
 
             <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-zinc-400 uppercase">
+                  ITV Limit (% Purchase Cap)
+                </label>
+                <span className="text-[10px] text-sky-400 font-bold">
+                  Usable: {formatCurrency(calculateUsableItvLimit(reactivateLimit, reactivateItvPercent))}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {[25, 50, 60, 75, 100].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setReactivateItvPercent(pct)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
+                      reactivateItvPercent === pct
+                        ? 'bg-sky-400 text-black shadow-sm'
+                        : 'bg-[#18181B] border border-zinc-700 text-zinc-300 hover:border-sky-400'
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+              <div className="relative">
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={reactivateItvPercent}
+                  onChange={(e) => setReactivateItvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                  className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-3 pr-8 py-2.5 text-xs outline-none focus:border-sky-400 font-mono font-bold"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-xs">%</span>
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">
                 Reactivation Remarks
               </label>
@@ -1741,19 +1883,28 @@ export const CardRequestsScreen: React.FC = () => {
           ? consumerActivePlans.length
           : (targetConsumer?.activePlansCount ?? editingLimitRequest.activePlansCount ?? 0);
 
-        const currentLimit = editingLimitRequest.creditLimitApproved || 50000;
+        const currentLimit = editingLimitRequest.creditLimitApproved || targetConsumer?.creditLimit || 50000;
+        const currentItvPercent = normalizeItvPercent(
+          editingLimitRequest.itvLimitPercent ?? targetConsumer?.itvLimitPercent,
+          100
+        );
+        const normalizedEditItv = normalizeItvPercent(editItvPercent, currentItvPercent);
+        const currentUsableLimit = calculateUsableItvLimit(currentLimit, currentItvPercent);
+        const newUsableLimit = calculateUsableItvLimit(editLimitValue, normalizedEditItv);
+
         const delta = editLimitValue - currentLimit;
-        const isReducing = delta < 0;
-        const isBelowOutstanding = totalOutstanding > 0 && editLimitValue < totalOutstanding;
-        const minAllowedLimit = totalOutstanding;
-        const maxReducibleAmount = Math.max(0, currentLimit - totalOutstanding);
-        const remainingCapacityAfterReduction = Math.max(0, editLimitValue - totalOutstanding);
+        const usableDelta = newUsableLimit - currentUsableLimit;
+        const isReducing = usableDelta < 0;
+        const isBelowOutstanding = totalOutstanding > 0 && newUsableLimit < totalOutstanding;
+        const minAllowedLimit = totalOutstanding > 0 ? Math.ceil((totalOutstanding * 100) / normalizedEditItv) : 0;
+        const maxReducibleAmount = Math.max(0, currentUsableLimit - totalOutstanding);
+        const remainingCapacityAfterReduction = Math.max(0, newUsableLimit - totalOutstanding);
 
         return (
           <Modal
             isOpen={!!editingLimitRequest}
             onClose={() => setEditingLimitRequest(null)}
-            title={`Edit Card Limit: ${editingLimitRequest.fullName}`}
+            title={`Edit Card Limit & ITV %: ${editingLimitRequest.fullName}`}
             maxWidth="md"
           >
             <div className="space-y-4 text-left text-xs">
@@ -1769,9 +1920,13 @@ export const CardRequestsScreen: React.FC = () => {
                 </div>
                 <h4 className="font-bold text-white text-sm">{editingLimitRequest.fullName}</h4>
                 <p className="text-[11px] text-zinc-400">
-                  Contact: <span className="font-mono text-zinc-200">{editingLimitRequest.phone}</span> • Current Approved Limit:{' '}
+                  Contact: <span className="font-mono text-zinc-200">{editingLimitRequest.phone}</span> • Card Limit:{' '}
                   <strong className="text-white font-mono">
                     ₹{currentLimit.toLocaleString('en-IN')}
+                  </strong>{' '}
+                  • ITV:{' '}
+                  <strong className="text-sky-300 font-mono">
+                    {currentItvPercent}% (₹{currentUsableLimit.toLocaleString('en-IN')})
                   </strong>
                 </p>
               </div>
@@ -1781,7 +1936,7 @@ export const CardRequestsScreen: React.FC = () => {
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-zinc-400 font-semibold uppercase tracking-wider flex items-center gap-1.5">
                     <CreditCard className="w-3.5 h-3.5 text-akr-gold" />
-                    <span>Card Utilization & Active Debt to be Paid</span>
+                    <span>ITV Usable Cap & Active Debt to be Paid</span>
                   </span>
                   {totalOutstanding > 0 ? (
                     <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
@@ -1795,12 +1950,15 @@ export const CardRequestsScreen: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-800">
-                    <span className="text-[10px] text-zinc-500 uppercase block font-semibold">
-                      Current Limit
+                  <div className="p-2 rounded-lg bg-zinc-900 border border-sky-500/30">
+                    <span className="text-[10px] text-sky-400 uppercase block font-semibold">
+                      New ITV Cap
                     </span>
                     <span className="font-mono font-bold text-white text-xs block mt-0.5">
-                      ₹{currentLimit.toLocaleString('en-IN')}
+                      ₹{newUsableLimit.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[9px] text-zinc-400 font-mono">
+                      ({normalizedEditItv}% of ₹{(editLimitValue / 1000).toFixed(0)}k)
                     </span>
                   </div>
 
@@ -1815,17 +1973,22 @@ export const CardRequestsScreen: React.FC = () => {
 
                   <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-800">
                     <span className="text-[10px] text-zinc-500 uppercase block font-semibold">
-                      Max Reducible
+                      Usable Headroom
                     </span>
-                    <span className="font-mono font-bold text-emerald-400 text-xs block mt-0.5">
-                      ₹{maxReducibleAmount.toLocaleString('en-IN')}
+                    <span className={`font-mono font-bold text-xs block mt-0.5 ${isBelowOutstanding ? 'text-red-400' : 'text-emerald-400'}`}>
+                      ₹{remainingCapacityAfterReduction.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[9px] text-zinc-500 font-mono">
+                      Max Drop: ₹{maxReducibleAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>
 
                 {totalOutstanding > 0 && (
                   <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-800/80">
-                    <span className="text-zinc-400 font-medium">Strict Minimum Limit Allowed:</span>
+                    <span className="text-zinc-400 font-medium">
+                      Min Card Limit at {normalizedEditItv}% ITV:
+                    </span>
                     <span className="font-mono font-bold text-akr-gold">
                       ₹{minAllowedLimit.toLocaleString('en-IN')}
                     </span>
@@ -1839,14 +2002,14 @@ export const CardRequestsScreen: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0 animate-bounce" />
                     <span className="font-extrabold text-sm text-red-300">
-                      CANNOT REDUCE LIMIT BELOW ACTIVE OUTSTANDING!
+                      CANNOT REDUCE USABLE ITV CAP BELOW ACTIVE DEBT!
                     </span>
                   </div>
                   <p className="text-xs text-red-200/90 leading-relaxed">
-                    This customer currently has <strong className="text-white font-mono font-bold">₹{totalOutstanding.toLocaleString('en-IN')}</strong> that still must be paid across <strong className="text-white font-mono">{activePlansCount} active EMI plan{activePlansCount === 1 ? '' : 's'}</strong> on this privilege card.
+                    New usable cap is <strong className="text-white font-mono">₹{newUsableLimit.toLocaleString('en-IN')}</strong> ({normalizedEditItv}% of ₹{editLimitValue.toLocaleString('en-IN')}), which is lower than customer's active EMI debt of <strong className="text-white font-mono font-bold">₹{totalOutstanding.toLocaleString('en-IN')}</strong>.
                   </p>
                   <p className="text-[11px] text-red-300 font-semibold">
-                    You <span className="underline uppercase">cannot reduce</span> the card limit below what the customer has already used. The minimum allowable limit is <strong className="text-white font-mono">₹{minAllowedLimit.toLocaleString('en-IN')}</strong>.
+                    Increase Card Limit to at least <strong className="text-white font-mono">₹{minAllowedLimit.toLocaleString('en-IN')}</strong> or raise the ITV %.
                   </p>
                   <div className="pt-1 flex items-center justify-between">
                     <span className="text-[10px] text-zinc-400">Quick Fix:</span>
@@ -1855,7 +2018,7 @@ export const CardRequestsScreen: React.FC = () => {
                       onClick={() => setEditLimitValue(minAllowedLimit)}
                       className="px-2.5 py-1 rounded-lg bg-red-800 hover:bg-red-700 text-white font-bold text-[11px] font-mono cursor-pointer transition-colors shadow-sm active:scale-95"
                     >
-                      Set to Min Allowable: ₹{minAllowedLimit.toLocaleString('en-IN')}
+                      Set Card Limit to ₹{minAllowedLimit.toLocaleString('en-IN')}
                     </button>
                   </div>
                 </div>
@@ -1864,25 +2027,72 @@ export const CardRequestsScreen: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Info className="w-4 h-4 text-amber-400 flex-shrink-0" />
                     <span className="font-bold text-xs text-amber-300">
-                      LIMIT REDUCTION DETECTED (-₹{Math.abs(delta).toLocaleString('en-IN')} / -{Math.round((Math.abs(delta) / currentLimit) * 100)}%)
+                      USABLE ITV CAP REDUCTION (-₹{Math.abs(usableDelta).toLocaleString('en-IN')})
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    You are reducing this card limit from <span className="font-mono text-zinc-200">₹{currentLimit.toLocaleString('en-IN')}</span> to <strong className="font-mono text-white">₹{editLimitValue.toLocaleString('en-IN')}</strong>.
-                    Customer still owes <span className="font-mono text-amber-300 font-semibold">₹{totalOutstanding.toLocaleString('en-IN')}</span> across active EMIs.
+                    Usable cap changes from <span className="font-mono text-zinc-200">₹{currentUsableLimit.toLocaleString('en-IN')}</span> to <strong className="font-mono text-white">₹{newUsableLimit.toLocaleString('en-IN')}</strong>. Customer owes <span className="font-mono text-amber-300 font-semibold">₹{totalOutstanding.toLocaleString('en-IN')}</span>.
                   </p>
                   <p className="text-[11px] text-emerald-400 font-medium">
-                    ✓ Safe reduction: New limit exceeds active debt. Customer retains <span className="font-mono font-bold">₹{remainingCapacityAfterReduction.toLocaleString('en-IN')}</span> in borrowing headroom.
+                    ✓ Safe reduction: Remaining usable headroom is <span className="font-mono font-bold">₹{remainingCapacityAfterReduction.toLocaleString('en-IN')}</span>.
                   </p>
                 </div>
-              ) : delta > 0 ? (
+              ) : usableDelta > 0 ? (
                 <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-emerald-300 text-[11px] flex items-center gap-2">
                   <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
                   <span>
-                    Limit increase (+₹{delta.toLocaleString('en-IN')} / +{Math.round((delta / currentLimit) * 100)}%). Customer's borrowing capacity expands to ₹{editLimitValue.toLocaleString('en-IN')}.
+                    Usable ITV cap increases by +₹{usableDelta.toLocaleString('en-IN')} to ₹{newUsableLimit.toLocaleString('en-IN')} ({normalizedEditItv}% of ₹{editLimitValue.toLocaleString('en-IN')}).
                   </span>
                 </div>
               ) : null}
+
+              {/* Dynamic ITV Limit (%) Selector */}
+              <div className="p-3 rounded-xl bg-[#141418] border border-sky-500/30 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-sky-300 uppercase">
+                    ITV Limit (% Purchase Cap) *
+                  </label>
+                  <span className="text-[11px] font-mono text-sky-400 font-bold">
+                    {normalizedEditItv}% = ₹{newUsableLimit.toLocaleString('en-IN')} Usable
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[25, 40, 50, 60, 75, 100].map((pct) => {
+                    const wouldUsable = calculateUsableItvLimit(editLimitValue, pct);
+                    const isBlocked = totalOutstanding > 0 && wouldUsable < totalOutstanding;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => !isBlocked && setEditItvPercent(pct)}
+                        disabled={isBlocked}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold transition-all border ${
+                          normalizedEditItv === pct
+                            ? 'bg-sky-400 text-black border-sky-400 shadow-sm'
+                            : isBlocked
+                              ? 'bg-zinc-900 text-zinc-600 border-zinc-800 cursor-not-allowed line-through opacity-50'
+                              : 'bg-[#18181B] border-zinc-700 text-zinc-300 hover:border-sky-400 cursor-pointer'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={editItvPercent}
+                    onChange={(e) => setEditItvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                    className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-3 pr-8 py-2 text-xs outline-none focus:border-sky-400 font-mono font-bold"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-xs">%</span>
+                </div>
+              </div>
 
               {/* Dynamic Credit Limit Value Input & Live Comparison */}
               <div>
@@ -1901,11 +2111,10 @@ export const CardRequestsScreen: React.FC = () => {
                     } else if (delta < 0) {
                       const pct = Math.round((Math.abs(delta) / currentLimit) * 100);
                       return (
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 font-mono border ${
-                          isBelowOutstanding
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 font-mono border ${isBelowOutstanding
                             ? 'text-red-400 bg-red-500/15 border-red-500/40'
                             : 'text-amber-400 bg-amber-500/15 border-amber-500/30'
-                        }`}>
+                          }`}>
                           ▼ -₹{Math.abs(delta).toLocaleString('en-IN')} (-{pct}%) Limit Decrease
                         </span>
                       );
@@ -1926,11 +2135,10 @@ export const CardRequestsScreen: React.FC = () => {
                     onChange={(e) => setEditLimitValue(Math.max(1000, Number(e.target.value) || 0))}
                     min={minAllowedLimit || 1000}
                     step={1000}
-                    className={`w-full bg-[#18181B] border rounded-xl pl-9 pr-3 py-2.5 text-sm outline-none font-mono font-bold transition-colors ${
-                      isBelowOutstanding
+                    className={`w-full bg-[#18181B] border rounded-xl pl-9 pr-3 py-2.5 text-sm outline-none font-mono font-bold transition-colors ${isBelowOutstanding
                         ? 'border-red-500 text-red-300 focus:border-red-400'
                         : 'border-zinc-700 text-white focus:border-akr-gold'
-                    }`}
+                      }`}
                     placeholder="50000"
                     required
                   />
@@ -1951,7 +2159,8 @@ export const CardRequestsScreen: React.FC = () => {
                   {/* Decrements */}
                   {[25000, 10000, 5000].map((amt) => {
                     const wouldBe = editLimitValue - amt;
-                    const isBlocked = totalOutstanding > 0 && wouldBe < totalOutstanding;
+                    const wouldUsable = calculateUsableItvLimit(wouldBe, normalizedEditItv);
+                    const isBlocked = wouldBe < 1000 || (totalOutstanding > 0 && wouldUsable < totalOutstanding);
                     return (
                       <button
                         key={amt}
@@ -1962,11 +2171,10 @@ export const CardRequestsScreen: React.FC = () => {
                           }
                         }}
                         disabled={isBlocked}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-all border ${
-                          isBlocked
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-all border ${isBlocked
                             ? 'bg-zinc-900 text-zinc-600 border-zinc-800 cursor-not-allowed opacity-50 line-through'
                             : 'bg-red-950/40 hover:bg-red-900/60 border border-red-800/50 text-red-300 cursor-pointer'
-                        }`}
+                          }`}
                         title={
                           isBlocked
                             ? `Cannot reduce below active debt of ₹${totalOutstanding.toLocaleString('en-IN')}`
@@ -2017,7 +2225,8 @@ export const CardRequestsScreen: React.FC = () => {
                 </span>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {[25000, 50000, 75000, 100000, 150000, 200000].map((preset) => {
-                    const isBelow = totalOutstanding > 0 && preset < totalOutstanding;
+                    const presetUsable = calculateUsableItvLimit(preset, normalizedEditItv);
+                    const isBelow = totalOutstanding > 0 && presetUsable < totalOutstanding;
                     return (
                       <button
                         key={preset}
@@ -2028,13 +2237,12 @@ export const CardRequestsScreen: React.FC = () => {
                           }
                         }}
                         disabled={isBelow}
-                        className={`py-1 px-2 rounded-lg text-[11px] font-mono font-bold transition-all border flex items-center justify-center gap-1 ${
-                          editLimitValue === preset
+                        className={`py-1 px-2 rounded-lg text-[11px] font-mono font-bold transition-all border flex items-center justify-center gap-1 ${editLimitValue === preset
                             ? 'bg-akr-gold text-black border-akr-gold shadow-sm'
                             : isBelow
-                            ? 'bg-zinc-900/60 text-zinc-600 border-zinc-800/80 cursor-not-allowed line-through opacity-50'
-                            : 'bg-zinc-800/80 text-zinc-300 border-zinc-700/80 hover:bg-zinc-700 cursor-pointer'
-                        }`}
+                              ? 'bg-zinc-900/60 text-zinc-600 border-zinc-800/80 cursor-not-allowed line-through opacity-50'
+                              : 'bg-zinc-800/80 text-zinc-300 border-zinc-700/80 hover:bg-zinc-700 cursor-pointer'
+                          }`}
                         title={
                           isBelow
                             ? `Locked: Below customer debt of ₹${totalOutstanding.toLocaleString('en-IN')}`
@@ -2075,19 +2283,18 @@ export const CardRequestsScreen: React.FC = () => {
                   type="button"
                   onClick={handleSaveCardLimit}
                   disabled={isProcessing || isBelowOutstanding}
-                  className={`px-4 py-2 rounded-xl font-bold transition-all flex items-center gap-1.5 shadow-md ${
-                    isBelowOutstanding
+                  className={`px-4 py-2 rounded-xl font-bold transition-all flex items-center gap-1.5 shadow-md ${isBelowOutstanding
                       ? 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed opacity-60'
                       : 'bg-akr-gold hover:bg-amber-400 text-black cursor-pointer active:scale-95'
-                  }`}
+                    }`}
                 >
                   <Sliders className="w-3.5 h-3.5" />
                   <span>
                     {isProcessing
                       ? 'Saving Limit...'
                       : isBelowOutstanding
-                      ? `Cannot Reduce Below Debt (₹${minAllowedLimit.toLocaleString('en-IN')})`
-                      : 'Save & Update Limit'}
+                        ? `Cannot Reduce Below Debt (₹${minAllowedLimit.toLocaleString('en-IN')})`
+                        : 'Save & Update Limit'}
                   </span>
                 </button>
               </div>
@@ -2096,12 +2303,12 @@ export const CardRequestsScreen: React.FC = () => {
         );
       })()}
 
-      {/* Full TransUnion CIBIL Report Viewer Modal */}
+      {/* Full CRIF Credit Report Viewer Modal */}
       {cibilViewingRequest && (
         <Modal
           isOpen={!!cibilViewingRequest}
           onClose={() => setCibilViewingRequest(null)}
-          title={`TransUnion CIBIL Report: ${cibilViewingRequest.fullName}`}
+          title={`CRIF Credit Report: ${cibilViewingRequest.fullName}`}
           maxWidth="2xl"
         >
           {(() => {
@@ -2152,7 +2359,7 @@ export const CardRequestsScreen: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-white text-sm">{cibilViewingRequest.fullName}</span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
-                          {report?.provider || (cibilViewingRequest.cibilBureau === 'transunion' ? 'TransUnion CIBIL' : 'CRIF High Mark')} • {mode === 'live' ? 'Live' : 'Test Case'}
+                          {report?.provider || 'Satmat CRIF High Mark'} • {mode === 'live' ? 'Live' : 'Test Case'}
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
                           ✓ Consent Recorded
@@ -2192,22 +2399,13 @@ export const CardRequestsScreen: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'crif')}
+                      onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
                       disabled={isGeneratingCibil}
                       className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="Fetch CRIF High Mark report (₹18/hit)"
+                      title="Refresh CRIF High Mark report (₹18/hit)"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 text-akr-gold ${isGeneratingCibil ? 'animate-spin' : ''}`} />
-                      <span>{isGeneratingCibil ? 'Fetching...' : 'CRIF (₹18)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'transunion')}
-                      disabled={isGeneratingCibil}
-                      className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="Fetch TransUnion CIBIL report (₹55/hit)"
-                    >
-                      <span>TransUnion (₹55)</span>
+                      <span>{isGeneratingCibil ? 'Fetching...' : 'Refresh CRIF (₹18)'}</span>
                     </button>
                   </div>
                 </div>
@@ -2221,30 +2419,22 @@ export const CardRequestsScreen: React.FC = () => {
                           ? 'No Bureau Record Found (New-to-Credit / Mismatch)'
                           : cibilViewingRequest.cibilStatus === 'error'
                             ? 'Credit Report Fetch Failed'
-                            : 'No Credit Bureau Report Generated Yet'}
+                            : 'No CRIF Credit Report Generated Yet'}
                       </h4>
                       <p className="text-xs text-zinc-400 mt-1 max-w-md mx-auto">
                         {cibilViewingRequest.cibilErrorMessage
                           ? cibilViewingRequest.cibilErrorMessage
-                          : 'Click below to pull a live CRIF High Mark (₹18) or TransUnion CIBIL (₹55) report.'}
+                          : 'Click below to pull a live CRIF High Mark credit report (₹18/hit).'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'crif')}
+                        onClick={() => handleGenerateCibilReport(cibilViewingRequest)}
                         disabled={isGeneratingCibil}
                         className="px-4 py-2 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light cursor-pointer disabled:opacity-50"
                       >
                         {isGeneratingCibil ? 'Fetching Report...' : 'Pull CRIF Report (₹18)'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleGenerateCibilReport(cibilViewingRequest, 'transunion')}
-                        disabled={isGeneratingCibil}
-                        className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-semibold text-xs cursor-pointer disabled:opacity-50"
-                      >
-                        Pull TransUnion (₹55)
                       </button>
                     </div>
                   </div>
@@ -2274,7 +2464,7 @@ export const CardRequestsScreen: React.FC = () => {
                       <div className={`p-4 rounded-xl border flex flex-col justify-between ${scoreColorClass}`}>
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10px] uppercase font-bold tracking-wider opacity-90">
-                            {report.scoreName || 'CIBILTransUnionScore3'}
+                            {report.scoreName || 'PERFORM CONSUMER 2.2'}
                           </span>
                           {report.populationRank && (
                             <span className="text-[10px] font-mono opacity-80">Top {report.populationRank}%</span>
@@ -2318,13 +2508,12 @@ export const CardRequestsScreen: React.FC = () => {
                       <div className="md:col-span-2 flex flex-col gap-2.5">
                         {/* Underwriting FOIR / DTI Recommendation Strip */}
                         <div
-                          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                            isHighRisk
+                          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${isHighRisk
                               ? 'bg-red-950/30 border-red-800/60'
                               : isLowRisk
                                 ? 'bg-emerald-950/30 border-emerald-700/50'
                                 : 'bg-amber-950/25 border-amber-700/50'
-                          }`}
+                            }`}
                         >
                           <div>
                             <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-400 block">
@@ -2378,9 +2567,8 @@ export const CardRequestsScreen: React.FC = () => {
                           <div className="p-3 rounded-xl bg-[#18181D] border border-zinc-800">
                             <span className="text-[10px] uppercase text-zinc-500 block">Total Overdue</span>
                             <span
-                              className={`text-base font-bold font-mono ${
-                                (report.summary?.totalOverdueAmount || 0) > 0 ? 'text-red-400' : 'text-emerald-400'
-                              }`}
+                              className={`text-base font-bold font-mono ${(report.summary?.totalOverdueAmount || 0) > 0 ? 'text-red-400' : 'text-emerald-400'
+                                }`}
                             >
                               {formatCurrency(report.summary?.totalOverdueAmount || 0)}
                             </span>
@@ -2446,9 +2634,8 @@ export const CardRequestsScreen: React.FC = () => {
                                   {tl.emiAmount ? formatCurrency(tl.emiAmount) : '—'}
                                 </td>
                                 <td
-                                  className={`py-2.5 px-3 font-bold ${
-                                    tl.amountPastDue > 0 ? 'text-red-400' : 'text-emerald-400'
-                                  }`}
+                                  className={`py-2.5 px-3 font-bold ${tl.amountPastDue > 0 ? 'text-red-400' : 'text-emerald-400'
+                                    }`}
                                 >
                                   {formatCurrency(tl.amountPastDue || 0)}
                                 </td>
@@ -2457,11 +2644,10 @@ export const CardRequestsScreen: React.FC = () => {
                                     {(tl.paymentHistory || []).slice(0, 4).map((m, idx) => (
                                       <span
                                         key={idx}
-                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                                          Number(m.status) > 0
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${Number(m.status) > 0
                                             ? 'bg-red-500/20 text-red-300 border border-red-500/30'
                                             : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
-                                        }`}
+                                          }`}
                                         title={m.date}
                                       >
                                         {Number(m.status) > 0 ? `${m.status}d` : '000'}
@@ -2547,10 +2733,10 @@ export const CardRequestsScreen: React.FC = () => {
                         onClick={() => {
                           const target = cibilViewingRequest;
                           setCibilViewingRequest(null);
-                          setApprovingRequest(target);
-                          setCreditLimit(score >= 750 ? 150000 : score >= 700 ? 100000 : 50000);
-                          setAdminRemarks(
-                            `Approved after CIBIL review (Score: ${score || 'N/A'} / 900 - ${band}) & KYC verification.`
+                          openApproveModal(
+                            target,
+                            score >= 750 ? 100000 : score >= 700 ? 50000 : 30000,
+                            `Approved after CRIF review (Score: ${score || 'N/A'} / 900 - ${band}) & KYC verification.`
                           );
                         }}
                         className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"

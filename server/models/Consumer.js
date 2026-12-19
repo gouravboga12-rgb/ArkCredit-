@@ -9,10 +9,11 @@ const ConsumerSchema = new mongoose.Schema({
   accountNumber: { type: String, index: true },
   googleId: { type: String, default: null, index: true },
   avatarUrl: { type: String, default: '' },
-  status: { type: String, enum: ['active', 'blocked', 'pending'], default: 'active' },
+  status: { type: String, enum: ['active', 'inactive', 'blocked', 'pending'], default: 'active' },
   passwordHash: { type: String, default: 'Demo@123' },
   cardApproved: { type: Boolean, default: false },
   creditLimit: { type: Number, default: 0 },
+  itvLimitPercent: { type: Number, default: 100, min: 1, max: 100 },
   cardStatus: { type: String, default: 'not_applied' },
   cardNumber: { type: String, default: '' },
   notificationPreferences: {

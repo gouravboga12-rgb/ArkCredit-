@@ -10,6 +10,8 @@ import {
   allocatePayAllAmount,
   applyPaymentToPlan,
   calculatePlanOverdue,
+  calculateItvSummary,
+  normalizeItvPercent,
 } from './index';
 import { DuesPlan } from '../types';
 
@@ -343,5 +345,26 @@ describe('Financial Domain Calculations & Business Rules', () => {
     const planWithFee = { ...plan, overdueAmount: 250 };
     const overdueWithFee = calculatePlanOverdue(planWithFee, refDate);
     expect(overdueWithFee.mandatoryOverduePayable).toBe(5250); // 5000 + 250
+  });
+
+  it('computes ITV purchase cap and separate usage % dynamically as card limit updates', () => {
+    // ₹50,000 card at 50% ITV => ₹25,000 usable cap; ₹10,000 used => 40% usage & ₹15,000 available
+    const initial = calculateItvSummary(50000, 50, 10000);
+    expect(initial.cardLimit).toBe(50000);
+    expect(initial.itvPercent).toBe(50);
+    expect(initial.usableLimit).toBe(25000);
+    expect(initial.availableCredit).toBe(15000);
+    expect(initial.usagePercent).toBe(40);
+
+    // Card upgraded to ₹1,00,000 while ITV stays 50% => ₹50,000 usable cap; ₹10,000 used => 20% usage & ₹40,000 available
+    const upgraded = calculateItvSummary(100000, 50, 10000);
+    expect(upgraded.usableLimit).toBe(50000);
+    expect(upgraded.availableCredit).toBe(40000);
+    expect(upgraded.usagePercent).toBe(20);
+
+    // Normalization clamps ITV percentage safely into 1-100
+    expect(normalizeItvPercent(undefined, 100)).toBe(100);
+    expect(normalizeItvPercent(150, 100)).toBe(100);
+    expect(normalizeItvPercent(50, 100)).toBe(50);
   });
 });

@@ -33,16 +33,18 @@ function handleIncomingRealtimeEvent(type: string, payload: any, source: string)
   switch (type) {
     case 'CONSUMER_UPDATED':
     case 'ADMIN_CONSUMER_UPDATED': {
-      const { consumerId, creditLimit, cardApproved, cardStatus, mobile } = payload;
+      const { consumerId, creditLimit, itvLimitPercent, cardApproved, cardStatus, status, mobile } = payload;
       if (!consumerId && !mobile) return;
 
       const store = useStore.getState();
 
       // 1. Update consumer in store directory (if admin or present)
       store.updateConsumerProfile(consumerId, {
-        creditLimit: creditLimit !== undefined ? Number(creditLimit) : undefined,
-        cardApproved,
-        cardStatus,
+        ...(creditLimit !== undefined ? { creditLimit: Number(creditLimit) } : {}),
+        ...(itvLimitPercent !== undefined ? { itvLimitPercent: Number(itvLimitPercent) } : {}),
+        ...(cardApproved !== undefined ? { cardApproved } : {}),
+        ...(cardStatus ? { cardStatus } : {}),
+        ...(status ? { status } : {}),
       });
 
       // 2. Synchronize active consumerSession & local storage if this is the logged-in customer
@@ -54,8 +56,11 @@ function handleIncomingRealtimeEvent(type: string, payload: any, source: string)
         const updatedConsumer = {
           ...currentSession.consumer,
           creditLimit: creditLimit !== undefined ? Number(creditLimit) : currentSession.consumer.creditLimit,
+          itvLimitPercent:
+            itvLimitPercent !== undefined ? Number(itvLimitPercent) : currentSession.consumer.itvLimitPercent,
           cardApproved: cardApproved !== undefined ? cardApproved : currentSession.consumer.cardApproved,
           cardStatus: cardStatus || currentSession.consumer.cardStatus,
+          ...(status ? { status } : {}),
         };
 
         const newSession = {

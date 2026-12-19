@@ -20,6 +20,10 @@ const {
   DEFAULT_CONSENT_TEXT,
   fetchCreditReport,
 } = require('../services/satmatService');
+const {
+  normalizeItvPercent,
+  calculateUsableItvLimit,
+} = require('../utils/creditLimit');
 
 // Helper to log audit activity
 async function logActivity(adminUser, action, consumerId, consumerName, oldValue, newValue) {
@@ -123,11 +127,15 @@ router.get('/consumers', async (req, res) => {
       }
 
       const creditLimit = c.creditLimit !== undefined && c.creditLimit !== null ? Number(c.creditLimit) : (c.cardApproved ? 50000 : 0);
-      const availableCredit = Math.max(0, creditLimit - totalOutstanding);
+      const itvLimitPercent = normalizeItvPercent(c.itvLimitPercent, 100);
+      const usableCreditLimit = calculateUsableItvLimit(creditLimit, itvLimitPercent);
+      const availableCredit = Math.max(0, usableCreditLimit - totalOutstanding);
 
       return {
         ...c.toObject(),
         creditLimit,
+        itvLimitPercent,
+        usableCreditLimit,
         availableCredit,
         activePlansCount: consumerPlans.length,
         totalOutstanding,
@@ -166,15 +174,41 @@ router.put('/consumers/:id', async (req, res) => {
     if (updatePayload.creditLimit !== undefined) {
       updatePayload.creditLimit = Number(updatePayload.creditLimit);
     }
+    if (updatePayload.itvLimitPercent !== undefined) {
+      updatePayload.itvLimitPercent = normalizeItvPercent(updatePayload.itvLimitPercent, 100);
+    }
 
     const previousConsumer = await Consumer.findOne({ id: req.params.id });
+    if (!previousConsumer) {
+      return res.status(404).json({ error: 'Consumer not found' });
+    }
+
+    if (updatePayload.creditLimit !== undefined || updatePayload.itvLimitPercent !== undefined) {
+      const nextLimit = updatePayload.creditLimit !== undefined ? updatePayload.creditLimit : (Number(previousConsumer.creditLimit) || 0);
+      const nextItv = updatePayload.itvLimitPercent !== undefined ? updatePayload.itvLimitPercent : normalizeItvPercent(previousConsumer.itvLimitPercent, 100);
+      const nextUsable = calculateUsableItvLimit(nextLimit, nextItv);
+      const activePlans = await DuesPlan.find({ consumerId: previousConsumer.id, status: 'active' });
+      const currentOutstanding = activePlans.reduce((sum, p) => sum + (Number(p.outstandingAmount) || 0), 0);
+      if (currentOutstanding > 0 && nextUsable < currentOutstanding) {
+        return res.status(400).json({
+          error: `Cannot reduce usable ITV limit to ₹${nextUsable.toLocaleString('en-IN')} (${nextItv}% of ₹${nextLimit.toLocaleString('en-IN')}). Customer has ₹${currentOutstanding.toLocaleString('en-IN')} in active EMI dues.`,
+          currentOutstanding,
+          minAllowedUsableLimit: currentOutstanding,
+        });
+      }
+    }
+
     const updated = await Consumer.findOneAndUpdate({ id: req.params.id }, { $set: updatePayload }, { new: true });
 
-    // Synchronize CardRequest documents so approved card limits stay 100% matched
-    if (updatePayload.creditLimit !== undefined && updated) {
+    // Synchronize CardRequest documents so approved card limits & ITV % stay 100% matched
+    if ((updatePayload.creditLimit !== undefined || updatePayload.itvLimitPercent !== undefined) && updated) {
+      const cardRequestSyncPatch = {
+        ...(updatePayload.creditLimit !== undefined ? { creditLimitApproved: updatePayload.creditLimit } : {}),
+        ...(updatePayload.itvLimitPercent !== undefined ? { itvLimitPercent: updatePayload.itvLimitPercent } : {}),
+      };
       await CardRequest.updateMany(
         { $or: [{ consumerId: updated.id }, { phone: updated.mobile }, { email: updated.email }] },
-        { $set: { creditLimitApproved: updatePayload.creditLimit } }
+        { $set: cardRequestSyncPatch }
       );
     }
 
@@ -240,26 +274,30 @@ router.post(['/plans', '/dues'], async (req, res) => {
       return res.status(404).json({ error: 'Customer not found.' });
     }
 
-    if (consumer.cardStatus === 'suspended') {
+    if (consumer.cardStatus === 'suspended' || consumer.status === 'blocked' || consumer.status === 'inactive') {
       return res.status(400).json({
-        error: `Customer Privilege Card is currently SUSPENDED! New EMI plans cannot be assigned to ${consumer.name || 'this customer'} while their card is suspended. Please reactivate their card under Privilege Card Requests before proceeding.`,
-        cardStatus: 'suspended',
+        error: `Customer Privilege Card is currently ${consumer.status === 'blocked' ? 'BLOCKED' : 'SUSPENDED'}! New EMI plans cannot be assigned to ${consumer.name || 'this customer'} until reactivated.`,
+        cardStatus: consumer.cardStatus || 'suspended',
       });
     }
 
     const creditLimit = Number(consumer.creditLimit) || 0;
+    const itvLimitPercent = normalizeItvPercent(consumer.itvLimitPercent, 100);
+    const usableCreditLimit = calculateUsableItvLimit(creditLimit, itvLimitPercent);
     const activePlans = await DuesPlan.find({ consumerId, status: 'active' });
     const currentOutstanding = activePlans.reduce((sum, p) => sum + (Number(p.outstandingAmount) || 0), 0);
-    const availableCredit = Math.max(0, creditLimit - currentOutstanding);
+    const availableCredit = Math.max(0, usableCreditLimit - currentOutstanding);
 
     if (principal > availableCredit) {
       return res.status(400).json({
-        error: `Credit limit exceeded! Customer's approved credit limit is ₹${creditLimit.toLocaleString('en-IN')}, active dues are ₹${currentOutstanding.toLocaleString('en-IN')}, and available balance is only ₹${availableCredit.toLocaleString('en-IN')}. Requested principal of ₹${principal.toLocaleString('en-IN')} exceeds available limit by ₹${(principal - availableCredit).toLocaleString('en-IN')}. Please upgrade customer credit limit before assigning this plan.`,
+        error: `ITV Purchase Limit exceeded! Card limit is ₹${creditLimit.toLocaleString('en-IN')} with ${itvLimitPercent}% ITV Limit (Max usable: ₹${usableCreditLimit.toLocaleString('en-IN')}). Active dues are ₹${currentOutstanding.toLocaleString('en-IN')}, so available balance is only ₹${availableCredit.toLocaleString('en-IN')}. Requested principal of ₹${principal.toLocaleString('en-IN')} exceeds available limit by ₹${(principal - availableCredit).toLocaleString('en-IN')}.`,
         creditLimit,
+        itvLimitPercent,
+        usableCreditLimit,
         currentOutstanding,
         availableCredit,
         shortfall: principal - availableCredit,
-        requiredLimit: currentOutstanding + principal,
+        requiredLimit: Math.ceil(((currentOutstanding + principal) * 100) / itvLimitPercent),
       });
     }
 
@@ -309,17 +347,21 @@ router.put(['/plans/:id', '/dues/:id'], async (req, res) => {
       const consumer = await Consumer.findOne({ id: existingPlan.consumerId });
       if (consumer) {
         const creditLimit = Number(consumer.creditLimit) || 0;
+        const itvLimitPercent = normalizeItvPercent(consumer.itvLimitPercent, 100);
+        const usableCreditLimit = calculateUsableItvLimit(creditLimit, itvLimitPercent);
         const otherPlans = await DuesPlan.find({
           consumerId: existingPlan.consumerId,
           id: { $ne: existingPlan.id },
           status: 'active',
         });
         const otherOutstanding = otherPlans.reduce((sum, p) => sum + (Number(p.outstandingAmount) || 0), 0);
-        const availableCredit = Math.max(0, creditLimit - otherOutstanding);
+        const availableCredit = Math.max(0, usableCreditLimit - otherOutstanding);
         if (newPrincipal > availableCredit) {
           return res.status(400).json({
-            error: `Credit limit exceeded! Customer's approved credit limit is ₹${creditLimit.toLocaleString('en-IN')}, other active dues are ₹${otherOutstanding.toLocaleString('en-IN')}, available balance is ₹${availableCredit.toLocaleString('en-IN')}. New principal of ₹${newPrincipal.toLocaleString('en-IN')} exceeds limit.`,
+            error: `ITV Purchase Limit exceeded! Card limit is ₹${creditLimit.toLocaleString('en-IN')} with ${itvLimitPercent}% ITV Limit (Max usable: ₹${usableCreditLimit.toLocaleString('en-IN')}). Other active dues are ₹${otherOutstanding.toLocaleString('en-IN')}, available balance is ₹${availableCredit.toLocaleString('en-IN')}. New principal of ₹${newPrincipal.toLocaleString('en-IN')} exceeds limit.`,
             creditLimit,
+            itvLimitPercent,
+            usableCreditLimit,
             otherOutstanding,
             availableCredit,
           });
@@ -517,7 +559,7 @@ router.post('/payments/offline', async (req, res) => {
         const payAmt = Number(amount);
         const emiAmt = plan.emiAmount > 0 ? plan.emiAmount : payAmt;
         const newOutstanding = Math.max(0, (plan.outstandingAmount || 0) - payAmt);
-        
+
         let emisCovered = 0;
         if (newOutstanding === 0) {
           emisCovered = plan.remainingEmis || 1;
@@ -527,7 +569,7 @@ router.post('/payments/offline', async (req, res) => {
 
         const newRemainingEmis = Math.max(0, (plan.remainingEmis || 1) - emisCovered);
         const newStatus = newOutstanding === 0 || newRemainingEmis === 0 ? 'completed' : 'active';
-        
+
         const updateFields = {
           outstandingAmount: newOutstanding,
           remainingEmis: newRemainingEmis,
@@ -670,6 +712,10 @@ router.get('/card-requests', async (req, res) => {
         ...rObj,
         consumerId: consumerId || rObj.consumerId,
         profileImage: rObj.profileImage || matchedConsumer?.avatarUrl || '',
+        itvLimitPercent:
+          rObj.itvLimitPercent !== undefined && rObj.itvLimitPercent !== null
+            ? normalizeItvPercent(rObj.itvLimitPercent, 100)
+            : normalizeItvPercent(matchedConsumer?.itvLimitPercent, 100),
         consumerOutstanding: totalOutstanding,
         activePlansCount,
         matchedConsumerName: matchedConsumer?.name || rObj.fullName,
@@ -691,8 +737,8 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
       return res.status(404).json({ error: 'Card request not found.' });
     }
 
-    const reqBureau = String(req.body?.bureau || process.env.SATMAT_BUREAU || 'crif').toLowerCase();
-    const selectedBureau = reqBureau === 'transunion' ? 'transunion' : 'crif';
+    // Strictly CRIF High Mark only
+    const selectedBureau = 'crif';
 
     try {
       const report = await fetchCreditReport({
@@ -755,52 +801,70 @@ router.post('/card-requests/:id/generate-cibil', async (req, res) => {
 
 router.put('/card-requests/:id/status', async (req, res) => {
   try {
-    const { status, remarks, creditLimit } = req.body;
+    const { status, remarks, creditLimit, itvLimitPercent } = req.body;
+    const existingReq = await CardRequest.findOne({ id: req.params.id });
+    if (!existingReq) {
+      return res.status(404).json({ error: 'Card request not found.' });
+    }
+
+    const resolvedItvPercent =
+      itvLimitPercent !== undefined
+        ? normalizeItvPercent(itvLimitPercent, 50)
+        : normalizeItvPercent(existingReq.itvLimitPercent, 50);
+
     const updated = await CardRequest.findOneAndUpdate(
       { id: req.params.id },
       {
         $set: {
           status,
           adminRemarks: remarks || '',
-          creditLimitApproved: creditLimit ? Number(creditLimit) : undefined,
+          ...(creditLimit !== undefined ? { creditLimitApproved: Number(creditLimit) } : {}),
+          ...(status === 'approved' ? { itvLimitPercent: resolvedItvPercent } : {}),
         },
       },
       { new: true }
     );
 
-    // If approved, update consumer card status and credit limit
+    // If approved, update consumer card status, credit limit, and ITV limit %
     if (status === 'approved' && updated) {
       const consumerFilter = updated.consumerId
         ? { id: updated.consumerId }
         : { $or: [{ mobile: updated.phone }, { email: updated.email }] };
 
+      const existingConsumer = await Consumer.findOne(consumerFilter);
       const randomLast4 = Math.floor(1000 + Math.random() * 9000);
-      const assignedLimit = creditLimit ? Number(creditLimit) : 50000;
+      const assignedLimit = creditLimit ? Number(creditLimit) : (existingReq.creditLimitApproved || 50000);
+      const usableLimit = calculateUsableItvLimit(assignedLimit, resolvedItvPercent);
       await Consumer.updateOne(consumerFilter, {
         $set: {
+          status: 'active',
           cardApproved: true,
           cardStatus: 'approved',
           creditLimit: assignedLimit,
-          cardNumber: `5319 •••• •••• ${randomLast4}`,
+          itvLimitPercent: resolvedItvPercent,
+          cardNumber: existingConsumer?.cardNumber || `5319 •••• •••• ${randomLast4}`,
         },
       });
 
       const matchedConsumer = await Consumer.findOne(consumerFilter);
       if (matchedConsumer) {
-        await AppNotification.create({
+        emitConsumerUpdated(matchedConsumer);
+        const notif = await AppNotification.create({
           id: `notif_${Date.now().toString(36)}`,
           consumerId: matchedConsumer.id,
           title: 'EMI Privilege Card Active!',
-          message: `Your AKR EMI Privilege Card application (Ref: ${updated.referenceNumber}) is active with a credit limit of ₹${assignedLimit.toLocaleString('en-IN')}. Card is ready for in-store purchases and EMI assignments!`,
+          message: `Your AKR EMI Privilege Card application (Ref: ${updated.referenceNumber}) is active with a Card Limit of ₹${assignedLimit.toLocaleString('en-IN')} and ITV Limit of ${resolvedItvPercent}% (Max Purchase Cap: ₹${usableLimit.toLocaleString('en-IN')}).`,
           type: 'general',
           read: false,
         });
+        emitNotification(matchedConsumer.id, notif);
       }
     } else if (status === 'suspended' && updated) {
       const consumerFilter = updated.consumerId
         ? { id: updated.consumerId }
         : { $or: [{ mobile: updated.phone }, { email: updated.email }] };
 
+      // Keep Consumer.status = 'active' so user can still log in and see their card is suspended & settle existing EMIs
       await Consumer.updateOne(consumerFilter, {
         $set: {
           cardApproved: false,
@@ -810,7 +874,8 @@ router.put('/card-requests/:id/status', async (req, res) => {
 
       const matchedConsumer = await Consumer.findOne(consumerFilter);
       if (matchedConsumer) {
-        await AppNotification.create({
+        emitConsumerUpdated(matchedConsumer);
+        const notif = await AppNotification.create({
           id: `notif_${Date.now().toString(36)}`,
           consumerId: matchedConsumer.id,
           title: 'Privilege Card Temporarily Suspended',
@@ -818,6 +883,7 @@ router.put('/card-requests/:id/status', async (req, res) => {
           type: 'alert',
           read: false,
         });
+        emitNotification(matchedConsumer.id, notif);
       }
     } else if (status === 'rejected' && updated) {
       const consumerFilter = updated.consumerId
@@ -833,7 +899,8 @@ router.put('/card-requests/:id/status', async (req, res) => {
 
       const matchedConsumer = await Consumer.findOne(consumerFilter);
       if (matchedConsumer) {
-        await AppNotification.create({
+        emitConsumerUpdated(matchedConsumer);
+        const notif = await AppNotification.create({
           id: `notif_${Date.now().toString(36)}`,
           consumerId: matchedConsumer.id,
           title: 'Card Application Update',
@@ -841,10 +908,11 @@ router.put('/card-requests/:id/status', async (req, res) => {
           type: 'alert',
           read: false,
         });
+        emitNotification(matchedConsumer.id, notif);
       }
     }
 
-    await logActivity('Admin', `CARD_REQUEST_${status.toUpperCase()}`, updated?.consumerId || 'new', updated?.fullName, 'pending', status);
+    await logActivity('Admin', `CARD_REQUEST_${status.toUpperCase()}`, updated?.consumerId || 'new', updated?.fullName, existingReq.status || 'pending', status);
     return res.json(updated);
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -853,12 +921,7 @@ router.put('/card-requests/:id/status', async (req, res) => {
 
 router.put('/card-requests/:id/credit-limit', async (req, res) => {
   try {
-    const { creditLimit, remarks } = req.body;
-    const limitNum = Number(creditLimit);
-    if (!limitNum || isNaN(limitNum) || limitNum <= 0) {
-      return res.status(400).json({ error: 'Valid credit limit greater than ₹0 is required.' });
-    }
-
+    const { creditLimit, itvLimitPercent, remarks } = req.body;
     const currentReq = await CardRequest.findOne({ id: req.params.id });
     if (!currentReq) {
       return res.status(404).json({ error: 'Card request not found.' });
@@ -872,28 +935,46 @@ router.put('/card-requests/:id/credit-limit', async (req, res) => {
     const matchedConsumer = await Consumer.findOne(consumerFilter);
     const consumerId = matchedConsumer?.id || currentReq.consumerId;
 
-    // Detect how much still should be paid across active EMI plans and prevent reducing below that
+    const oldLimit = Number(currentReq.creditLimitApproved || matchedConsumer?.creditLimit || 50000);
+    const oldItvPercent = normalizeItvPercent(currentReq.itvLimitPercent ?? matchedConsumer?.itvLimitPercent, 100);
+
+    const limitNum = creditLimit !== undefined && creditLimit !== null ? Number(creditLimit) : oldLimit;
+    if (!limitNum || isNaN(limitNum) || limitNum <= 0) {
+      return res.status(400).json({ error: 'Valid credit limit greater than ₹0 is required.' });
+    }
+    const newItvPercent =
+      itvLimitPercent !== undefined && itvLimitPercent !== null
+        ? normalizeItvPercent(itvLimitPercent, oldItvPercent)
+        : oldItvPercent;
+
+    const newUsableLimit = calculateUsableItvLimit(limitNum, newItvPercent);
+
+    // Detect how much still should be paid across active EMI plans and prevent reducing usable ITV cap below that
     if (consumerId) {
       const activePlans = await DuesPlan.find({ consumerId, status: 'active' });
       const currentOutstanding = activePlans.reduce((sum, p) => sum + (p.outstandingAmount || 0), 0);
 
-      if (limitNum < currentOutstanding) {
+      if (newUsableLimit < currentOutstanding) {
+        const minLimitForCurrentItv = Math.ceil((currentOutstanding * 100) / newItvPercent);
         return res.status(400).json({
-          error: `Cannot reduce card limit to ₹${limitNum.toLocaleString('en-IN')}. The customer currently has ₹${currentOutstanding.toLocaleString('en-IN')} in active utilized EMI debt (${activePlans.length} active plan${activePlans.length === 1 ? '' : 's'}) that still must be paid. The minimum allowable limit is ₹${currentOutstanding.toLocaleString('en-IN')}.`,
+          error: `Cannot reduce usable ITV limit to ₹${newUsableLimit.toLocaleString('en-IN')} (${newItvPercent}% of ₹${limitNum.toLocaleString('en-IN')}). The customer currently has ₹${currentOutstanding.toLocaleString('en-IN')} in active utilized EMI debt (${activePlans.length} active plan${activePlans.length === 1 ? '' : 's'}) that still must be paid.`,
           currentOutstanding,
           activePlansCount: activePlans.length,
-          minAllowedLimit: currentOutstanding,
+          minAllowedUsableLimit: currentOutstanding,
+          minAllowedLimit: minLimitForCurrentItv,
         });
       }
     }
 
-    const oldLimit = currentReq.creditLimitApproved || 50000;
     const updated = await CardRequest.findOneAndUpdate(
       { id: req.params.id },
       {
         $set: {
           creditLimitApproved: limitNum,
-          adminRemarks: remarks || `Credit limit updated from ₹${oldLimit.toLocaleString('en-IN')} to ₹${limitNum.toLocaleString('en-IN')}`,
+          itvLimitPercent: newItvPercent,
+          adminRemarks:
+            remarks ||
+            `Card limit updated to ₹${limitNum.toLocaleString('en-IN')} with ${newItvPercent}% ITV Limit (Usable: ₹${newUsableLimit.toLocaleString('en-IN')})`,
         },
       },
       { new: true }
@@ -902,7 +983,7 @@ router.put('/card-requests/:id/credit-limit', async (req, res) => {
     // Update matching consumer
     if (consumerId) {
       await Consumer.updateOne({ id: consumerId }, {
-        $set: { creditLimit: limitNum },
+        $set: { creditLimit: limitNum, itvLimitPercent: newItvPercent },
       });
 
       const updatedConsumer = await Consumer.findOne({ id: consumerId });
@@ -912,8 +993,8 @@ router.put('/card-requests/:id/credit-limit', async (req, res) => {
         const notif = await AppNotification.create({
           id: `notif_${Date.now().toString(36)}`,
           consumerId: updatedConsumer.id,
-          title: 'Privilege Card Limit Updated',
-          message: `Your AKR EMI Privilege Card credit limit has been adjusted to ₹${limitNum.toLocaleString('en-IN')} (previously ₹${oldLimit.toLocaleString('en-IN')}). Your new available borrowing capacity is now live.`,
+          title: 'Privilege Card Limit & ITV Updated',
+          message: `Your AKR EMI Privilege Card limit is now ₹${limitNum.toLocaleString('en-IN')} with ${newItvPercent}% ITV Limit (Usable purchase limit: ₹${newUsableLimit.toLocaleString('en-IN')}).`,
           type: 'balance_update',
           read: false,
         });
@@ -926,11 +1007,17 @@ router.put('/card-requests/:id/credit-limit', async (req, res) => {
       'CARD_LIMIT_ADJUSTED',
       updated.consumerId || 'new',
       updated.fullName,
-      `₹${oldLimit}`,
-      `₹${limitNum}`
+      `₹${oldLimit} (${oldItvPercent}% ITV)`,
+      `₹${limitNum} (${newItvPercent}% ITV)`
     );
 
-    return res.json({ success: true, cardRequest: updated, creditLimit: limitNum });
+    return res.json({
+      success: true,
+      cardRequest: updated,
+      creditLimit: limitNum,
+      itvLimitPercent: newItvPercent,
+      usableCreditLimit: newUsableLimit,
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

@@ -623,7 +623,6 @@ function parseCrifCreditReport(apiResponse, meta = {}) {
  * Fetches Credit Bureau Report (CRIF ₹18 default or TransUnion ₹55) from Satmat.
  */
 async function fetchCreditReport({
-  bureau,
   fullName,
   firstName,
   lastName,
@@ -635,7 +634,8 @@ async function fetchCreditReport({
   referenceNumber,
 }) {
   const mode = (process.env.SATMAT_MODE || 'test').toLowerCase() === 'live' ? 'live' : 'test';
-  const selectedBureau = (bureau || process.env.SATMAT_BUREAU || 'crif').toLowerCase() === 'transunion' ? 'transunion' : 'crif';
+  // Strictly CRIF High Mark only (₹18/hit)
+  const selectedBureau = 'crif';
 
   const resolvedNames =
     firstName && lastName
@@ -734,9 +734,18 @@ async function fetchCreditReport({
   const responseData = await response.json().catch(() => ({}));
 
   if (!response.ok || responseData.status === false) {
+    const fieldValidationErrors =
+      responseData?.data && typeof responseData.data === 'object' && !responseData.data.message
+        ? Object.values(responseData.data)
+            .flat()
+            .filter((v) => typeof v === 'string' && v.trim())
+            .join(' ')
+        : '';
     const errMsg =
       responseData?.data?.message ||
-      responseData?.message ||
+      (fieldValidationErrors
+        ? `${responseData?.message || 'Validation Error'}: ${fieldValidationErrors}`
+        : responseData?.message) ||
       `Satmat ${selectedBureau.toUpperCase()} API failed with HTTP ${response.status}`;
     const isNoRecord =
       responseData?.data?.code === 7 ||

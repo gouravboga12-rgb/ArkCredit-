@@ -207,6 +207,10 @@ export const consumerApi = {
   // Dues & EMIs
   getDues: () =>
     request<{
+      creditLimit?: number;
+      itvLimitPercent?: number;
+      usableCreditLimit?: number;
+      availableCredit?: number;
       totalOutstanding: number;
       nextEmiAmount: number;
       nextEmiDate: string;
@@ -494,7 +498,7 @@ export const adminApi = {
 
   updateCardRequestStatus: (
     id: string,
-    data: { status: CardRequestStatus; remarks?: string; creditLimit?: number }
+    data: { status: CardRequestStatus; remarks?: string; creditLimit?: number; itvLimitPercent?: number }
   ) =>
     request<CardRequest>(`/admin/card-requests/${id}/status`, {
       method: 'PUT',
@@ -503,9 +507,9 @@ export const adminApi = {
 
   updateCardRequestCreditLimit: (
     id: string,
-    data: { creditLimit: number; remarks?: string }
+    data: { creditLimit?: number; itvLimitPercent?: number; remarks?: string }
   ) =>
-    request<{ success: boolean; cardRequest: CardRequest; creditLimit: number }>(
+    request<{ success: boolean; cardRequest: CardRequest; creditLimit: number; itvLimitPercent: number }>(
       `/admin/card-requests/${id}/credit-limit`,
       {
         method: 'PUT',
@@ -514,7 +518,7 @@ export const adminApi = {
       'admin'
     ),
 
-  generateCardRequestCibil: (id: string, bureau?: 'crif' | 'transunion') =>
+  generateCardRequestCibil: (id: string) =>
     request<{
       success: boolean;
       noRecord?: boolean;
@@ -525,7 +529,7 @@ export const adminApi = {
       `/admin/card-requests/${id}/generate-cibil`,
       {
         method: 'POST',
-        body: JSON.stringify(bureau ? { bureau } : {}),
+        body: JSON.stringify({ bureau: 'crif' }),
       },
       'admin'
     ),

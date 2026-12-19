@@ -31,6 +31,7 @@ const cardRequestSchema = new mongoose.Schema(
     cibilReport: { type: mongoose.Schema.Types.Mixed },
     status: { type: String, enum: ['pending', 'approved', 'rejected', 'suspended'], default: 'pending' },
     creditLimitApproved: { type: Number },
+    itvLimitPercent: { type: Number, default: 100, min: 1, max: 100 },
     adminRemarks: { type: String },
   },
   { timestamps: true }

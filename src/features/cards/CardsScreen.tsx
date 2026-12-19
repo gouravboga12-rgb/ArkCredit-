@@ -22,6 +22,7 @@ import {
 import { consumerApi } from '../../core/api';
 import { CardType, CardRequest, DuesPlan, Consumer } from '../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../core/formatters';
+import { calculateItvSummary, normalizeItvPercent } from '../../core/domain';
 import { useStore } from '../../store';
 import {
   PageHeader,
@@ -39,7 +40,14 @@ export const CardsScreen: React.FC = () => {
   const navigate = useNavigate();
   const [cards, setCards] = useState<CardType[]>([]);
   const [myCardRequests, setMyCardRequests] = useState<CardRequest[]>([]);
-  const [duesData, setDuesData] = useState<{ totalOutstanding: number; plans: DuesPlan[] } | null>(null);
+  const [duesData, setDuesData] = useState<{
+    creditLimit?: number;
+    itvLimitPercent?: number;
+    usableCreditLimit?: number;
+    availableCredit?: number;
+    totalOutstanding: number;
+    plans: DuesPlan[];
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [isApplicationModalOpen, setIsApplicationModalOpen] = useState(false);
   const [submittedRequest, setSubmittedRequest] = useState<CardRequest | null>(null);
@@ -84,8 +92,14 @@ export const CardsScreen: React.FC = () => {
       const myMobile = consumerSession?.consumer?.mobile;
       if (!detail || (detail.consumerId !== myId && detail.mobile !== myMobile)) return;
 
-      if (detail.creditLimit !== undefined) {
-        useStore.getState().updateConsumerProfile(myId || '', { creditLimit: Number(detail.creditLimit) });
+      const updates: Partial<Consumer> = {};
+      if (detail.creditLimit !== undefined) updates.creditLimit = Number(detail.creditLimit);
+      if (detail.itvLimitPercent !== undefined) updates.itvLimitPercent = Number(detail.itvLimitPercent);
+      if (detail.cardStatus) updates.cardStatus = detail.cardStatus;
+      if (detail.cardApproved !== undefined) updates.cardApproved = detail.cardApproved;
+      if (detail.status) updates.status = detail.status;
+      if (Object.keys(updates).length > 0) {
+        useStore.getState().updateConsumerProfile(myId || '', updates);
       }
       handleSync();
     };
@@ -207,7 +221,11 @@ export const CardsScreen: React.FC = () => {
 
   const userCardRequest = approvedCardRequest || pendingCardRequest || userCardRequests[0] || null;
 
+  const isAccountBlocked =
+    consumer?.status === 'blocked' || consumer?.status === 'inactive';
+
   const isSuspended =
+    isAccountBlocked ||
     consumer?.cardStatus === 'suspended' ||
     userCardRequest?.status === 'suspended' ||
     myCardRequests.some((r) => r.status === 'suspended');
@@ -237,18 +255,31 @@ export const CardsScreen: React.FC = () => {
     return duesPlans.filter((p) => p.consumerId === consumer.id && p.status === 'active');
   }, [duesData, duesPlans, consumer]);
 
-  // Financial Calculations
+  // Financial Calculations (Card Limit × Admin-Controlled ITV Limit %)
   const approvedLimit = approvedCardRequest?.creditLimitApproved || userCardRequest?.creditLimitApproved;
   const totalCreditLimit =
-    consumer?.creditLimit && consumer.creditLimit > 0
-      ? consumer.creditLimit
-      : (approvedLimit && approvedLimit > 0 ? approvedLimit : 30000);
+    duesData?.creditLimit && duesData.creditLimit > 0
+      ? duesData.creditLimit
+      : consumer?.creditLimit && consumer.creditLimit > 0
+        ? consumer.creditLimit
+        : (approvedLimit && approvedLimit > 0 ? approvedLimit : 30000);
+
+  const itvLimitPercent = normalizeItvPercent(
+    duesData?.itvLimitPercent ??
+      consumer?.itvLimitPercent ??
+      approvedCardRequest?.itvLimitPercent ??
+      userCardRequest?.itvLimitPercent,
+    100
+  );
 
   const usedAmount = duesData?.totalOutstanding !== undefined
     ? duesData.totalOutstanding
     : activePlans.reduce((sum, p) => sum + (p.outstandingAmount || 0), 0);
-  const availableBalance = Math.max(0, totalCreditLimit - usedAmount);
-  const utilizationRate = totalCreditLimit > 0 ? Math.min(100, Math.round((usedAmount / totalCreditLimit) * 100)) : 0;
+
+  const itvSummary = calculateItvSummary(totalCreditLimit, itvLimitPercent, usedAmount);
+  const usableItvLimit = itvSummary.usableLimit;
+  const availableBalance = itvSummary.availableCredit;
+  const utilizationRate = itvSummary.usagePercent;
 
   const handleApplicationSuccess = (req: CardRequest) => {
     setSubmittedRequest(req);
@@ -376,9 +407,13 @@ export const CardsScreen: React.FC = () => {
                   <div className="flex items-center gap-2">
                     {/* Status Pill on Card */}
                     {isSuspended ? (
-                      <span className="flex items-center gap-1.5 text-[8.5px] sm:text-[9.5px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm backdrop-blur-md">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                        SUSPENDED
+                      <span className={`flex items-center gap-1.5 text-[8.5px] sm:text-[9.5px] font-bold px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-md border ${
+                        isAccountBlocked
+                          ? 'bg-red-500/25 text-red-200 border-red-500/50'
+                          : 'bg-amber-500/25 text-amber-300 border-amber-500/50'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${isAccountBlocked ? 'bg-red-400' : 'bg-amber-400'}`} />
+                        {isAccountBlocked ? 'BLOCKED' : 'SUSPENDED'}
                       </span>
                     ) : isApproved ? (
                       <span className="flex items-center gap-1.5 text-[8.5px] sm:text-[9.5px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm backdrop-blur-md">
@@ -411,7 +446,7 @@ export const CardsScreen: React.FC = () => {
                       EMI CARD NUMBER
                     </div>
                     <p className="text-base sm:text-xl text-white font-mono font-bold tracking-widest drop-shadow">
-                      {isApproved ? maskedCardNumber : '•••• •••• •••• ••••'}
+                      {isApproved || isSuspended ? maskedCardNumber : '•••• •••• •••• ••••'}
                     </p>
                   </div>
 
@@ -430,54 +465,82 @@ export const CardsScreen: React.FC = () => {
 
                 {/* Card Bottom: Integrated Dashboard Panel on the face of the card */}
                 {isSuspended ? (
-                  <div className="relative z-10 rounded-xl p-2.5 sm:p-3 bg-black/80 backdrop-blur-md border border-amber-500/50 shadow-inner text-left">
-                    <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
-                      <Lock className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Card Temporarily Suspended</span>
+                  <div className={`relative z-10 rounded-xl p-2.5 sm:p-3 bg-black/85 backdrop-blur-md border shadow-inner text-left ${
+                    isAccountBlocked ? 'border-red-500/60' : 'border-amber-500/50'
+                  }`}>
+                    <div className={`flex items-center justify-between font-bold text-xs ${
+                      isAccountBlocked ? 'text-red-300' : 'text-amber-300'
+                    }`}>
+                      <span className="flex items-center gap-1.5">
+                        <Lock className={`w-3.5 h-3.5 ${isAccountBlocked ? 'text-red-400' : 'text-amber-400'}`} />
+                        <span>{isAccountBlocked ? 'Card Blocked by Administration' : 'Card Temporarily Suspended'}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-300">
+                        Limit: {formatCurrency(totalCreditLimit)}
+                      </span>
                     </div>
-                    <p className="text-[9px] sm:text-[10px] text-zinc-300 mt-0.5">
-                      New EMI purchases are paused by administration. Existing dues remain payable.
+                    <p className="text-[9px] sm:text-[10px] text-zinc-300 mt-1">
+                      {userCardRequest?.adminRemarks
+                        ? userCardRequest.adminRemarks
+                        : 'New EMI purchases are paused by administration. Existing dues remain payable.'}
                     </p>
                   </div>
                 ) : isApproved ? (
-                  <div className="relative z-10 rounded-xl p-2.5 sm:p-3 bg-black/65 backdrop-blur-md border border-akr-gold/40 shadow-inner">
+                  <div className="relative z-10 rounded-xl p-2.5 sm:p-3 bg-black/70 backdrop-blur-md border border-akr-gold/40 shadow-inner space-y-2">
                     <div className="grid grid-cols-3 gap-2 items-center">
-                      {/* Credit Limit */}
+                      {/* Total Card Limit */}
                       <div className="text-left">
                         <span className="text-[8px] sm:text-[9px] text-zinc-400 uppercase font-bold tracking-wider block">
-                          Credit Limit
+                          Card Limit
                         </span>
                         <span className="text-xs sm:text-base font-bold text-akr-gold font-sans tracking-tight">
                           {formatCurrency(totalCreditLimit)}
                         </span>
                       </div>
 
-                      {/* Available Balance */}
+                      {/* Admin-Controlled ITV Limit (Purchase %) — Distinct from Usage % */}
                       <div className="text-center border-x border-zinc-700/60 px-1">
-                        <span className="text-[8px] sm:text-[9px] text-zinc-400 uppercase font-bold tracking-wider block">
-                          Available Balance
+                        <span className="text-[8px] sm:text-[9px] text-sky-300 uppercase font-bold tracking-wider block">
+                          ITV Limit
                         </span>
-                        <span className="text-xs sm:text-base font-bold text-emerald-400 font-sans tracking-tight">
-                          {formatCurrency(availableBalance)}
+                        <span className="text-xs sm:text-base font-extrabold text-sky-300 font-sans tracking-tight block leading-tight">
+                          {itvSummary.itvPercent}%
+                        </span>
+                        <span className="text-[8px] sm:text-[9px] text-zinc-300 font-mono block">
+                          Cap: {formatCurrency(usableItvLimit)}
                         </span>
                       </div>
 
-                      {/* Used Amount & Meter */}
+                      {/* Available Purchase Balance */}
                       <div className="text-right">
-                        <div className="flex items-center justify-between text-[8px] sm:text-[9px] text-zinc-400 font-mono mb-1">
-                          <span>Used:</span>
-                          <span className="font-bold text-white">{formatCurrency(usedAmount)}</span>
-                        </div>
-                        {/* Slim Usage Bar */}
-                        <div className="w-full h-1.5 rounded-full bg-zinc-800 border border-zinc-700/60 overflow-hidden">
-                          <div
-                            className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-akr-gold rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(usedAmount > 0 ? 5 : 0, utilizationRate)}%` }}
-                          />
-                        </div>
-                        <span className="text-[7.5px] sm:text-[8px] text-amber-300/90 font-medium tracking-tight block mt-1">
-                          0% Interest Weekly EMI
+                        <span className="text-[8px] sm:text-[9px] text-zinc-400 uppercase font-bold tracking-wider block">
+                          Available
                         </span>
+                        <span className="text-xs sm:text-base font-bold text-emerald-400 font-sans tracking-tight block leading-tight">
+                          {formatCurrency(availableBalance)}
+                        </span>
+                        <span className="text-[8px] sm:text-[9px] text-amber-300/90 font-mono block">
+                          0% Weekly EMI
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Separate Usage % Bar (against Usable ITV Cap) */}
+                    <div className="pt-1.5 border-t border-zinc-800/80 space-y-1">
+                      <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] font-mono">
+                        <span className="text-zinc-300">
+                          Used: <strong className="text-white">{formatCurrency(usedAmount)}</strong>{' '}
+                          <span className="text-amber-300 font-bold">({utilizationRate}% Usage)</span>
+                        </span>
+                        <span className="text-sky-300 font-semibold">
+                          Purchase %: {itvSummary.itvPercent}% ITV
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-zinc-800 border border-zinc-700/60 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-akr-gold rounded-full transition-all duration-500"
+                          style={{ width: `${Math.max(usedAmount > 0 ? 5 : 0, utilizationRate)}%` }}
+                        />
                       </div>
                     </div>
                   </div>
@@ -490,9 +553,124 @@ export const CardsScreen: React.FC = () => {
               </div>
 
               {/* CARD STATUS & CONTROLS SECTION */}
-              {isApproved ? (
-                /* APPROVED STATE: Card Controls & Active EMIs */
+              {isSuspended ? (
+                /* SUSPENDED / BLOCKED STATE: Clear Card Status & Existing EMIs Payable */
                 <div className="space-y-4">
+                  <div className={`p-4 rounded-card bg-akr-surface border space-y-2.5 ${
+                    isAccountBlocked ? 'border-red-500/50' : 'border-amber-500/50'
+                  }`}>
+                    <div className="flex items-center justify-between">
+                      <h4 className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+                        isAccountBlocked ? 'text-red-300' : 'text-amber-300'
+                      }`}>
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{isAccountBlocked ? 'Privilege Card Blocked' : 'Privilege Card Suspended'}</span>
+                      </h4>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full border font-bold uppercase ${
+                        isAccountBlocked
+                          ? 'bg-red-500/15 text-red-300 border-red-500/30'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      }`}>
+                        {isAccountBlocked ? 'Blocked' : 'Suspended'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-300 leading-relaxed">
+                      Your AKR EMI Privilege Card is currently{' '}
+                      <strong>{isAccountBlocked ? 'blocked' : 'temporarily suspended'}</strong> by store administration.
+                      New EMI purchases are disabled, while existing dues can still be viewed and paid on time.
+                    </p>
+                    {userCardRequest?.adminRemarks && (
+                      <div className="p-2.5 rounded-xl bg-black/50 border border-zinc-800 text-[11px] text-zinc-300">
+                        <span className="text-zinc-500 font-semibold block text-[10px] uppercase">Admin Reason:</span>
+                        {userCardRequest.adminRemarks}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Active EMIs remain visible & payable */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-akr-text-muted flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-akr-gold" />
+                        <span>Existing EMIs (Still Payable)</span>
+                      </h4>
+                      {activePlans.length > 0 && (
+                        <button
+                          onClick={() => navigate('/app/pay')}
+                          className="text-[11px] font-bold text-akr-gold hover:underline cursor-pointer"
+                        >
+                          Pay EMI Now
+                        </button>
+                      )}
+                    </div>
+
+                    {activePlans.length > 0 ? (
+                      <div className="space-y-2">
+                        {activePlans.map((plan) => (
+                          <div
+                            key={plan.id}
+                            className="p-3.5 rounded-xl bg-akr-surface border border-akr-border/60 flex items-center justify-between"
+                          >
+                            <div className="space-y-0.5">
+                              <span className="text-xs font-bold text-white block">{plan.title}</span>
+                              <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                                <span>Ref: {plan.referenceNumber}</span>
+                                <span>•</span>
+                                <span>Due: {formatDisplayDate(plan.nextEmiDate)}</span>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-xs font-bold text-akr-gold block">
+                                {formatCurrency(plan.emiAmount)} /wk
+                              </span>
+                              <span className="text-[10px] text-zinc-400 font-mono">
+                                {plan.remainingEmis} wks left • Bal: {formatCurrency(plan.outstandingAmount)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-akr-surface border border-akr-border/60 text-center text-xs text-zinc-400">
+                        No active EMI dues on this card. Please contact store administration to reactivate your card.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : isApproved ? (
+                /* APPROVED STATE: ITV Purchase Limit, Card Controls & Active EMIs */
+                <div className="space-y-4">
+                  {/* Admin-Controlled ITV Limit Breakdown Card */}
+                  <div className="p-4 rounded-card bg-akr-surface border border-sky-500/30 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+                        <span>ITV Purchase Limit & Usage Breakdown</span>
+                      </h4>
+                      <span className="text-[10px] bg-sky-500/15 text-sky-300 px-2 py-0.5 rounded-full border border-sky-500/30 font-bold">
+                        ITV: {itvSummary.itvPercent}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                      <div className="p-2 rounded-xl bg-akr-bg border border-akr-border/60">
+                        <span className="text-[9px] text-zinc-400 uppercase block">Total Card Limit</span>
+                        <span className="font-bold text-akr-gold font-mono">{formatCurrency(totalCreditLimit)}</span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-akr-bg border border-sky-500/30">
+                        <span className="text-[9px] text-sky-300 uppercase block">ITV Limit ({itvSummary.itvPercent}%)</span>
+                        <span className="font-bold text-sky-300 font-mono">{formatCurrency(usableItvLimit)}</span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-akr-bg border border-akr-border/60">
+                        <span className="text-[9px] text-zinc-400 uppercase block">Current Usage</span>
+                        <span className="font-bold text-white font-mono">{utilizationRate}%</span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Based on your store-approved <strong className="text-sky-300">{itvSummary.itvPercent}% ITV Limit</strong>, up to{' '}
+                      <strong className="text-white">{formatCurrency(usableItvLimit)}</strong> of your{' '}
+                      {formatCurrency(totalCreditLimit)} card can be used for store EMI purchases.
+                    </p>
+                  </div>
                   {/* Card In-Store Security & Usage Controls */}
                   <div className="p-4 rounded-card bg-akr-surface border border-akr-border/80 space-y-3">
                     <div className="flex items-center justify-between">
@@ -569,7 +747,7 @@ export const CardsScreen: React.FC = () => {
                       </div>
                     ) : (
                       <div className="p-4 rounded-xl bg-akr-surface border border-akr-border/60 text-center text-xs text-zinc-400">
-                        No active EMIs currently. Your full limit of {formatCurrency(totalCreditLimit)} is available for transactions!
+                        No active EMIs currently. Your usable ITV balance of {formatCurrency(usableItvLimit)} ({itvSummary.itvPercent}% of {formatCurrency(totalCreditLimit)} card limit) is ready for store purchases!
                       </div>
                     )}
                   </div>

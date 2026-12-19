@@ -24,7 +24,7 @@ import { useStore } from '../../store';
 import { consumerApi } from '../../core/api';
 import { DuesPlan, Payment, Consumer, AppNotification, CardRequest } from '../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../core/formatters';
-import { calculatePlanOverdue } from '../../core/domain';
+import { calculatePlanOverdue, calculateItvSummary, normalizeItvPercent } from '../../core/domain';
 import { AkrLogo } from '../../assets/logo';
 import {
   AmountCard,
@@ -83,7 +83,11 @@ export const HomeScreen: React.FC = () => {
 
   const userCardRequest = approvedCardRequest || pendingCardRequest || userCardRequests[0] || null;
 
+  const isAccountBlocked =
+    consumer?.status === 'blocked' || consumer?.status === 'inactive';
+
   const isCardSuspended =
+    isAccountBlocked ||
     consumer?.cardStatus === 'suspended' ||
     userCardRequest?.status === 'suspended' ||
     myCardRequests.some((r) => r.status === 'suspended');
@@ -104,12 +108,12 @@ export const HomeScreen: React.FC = () => {
       myCardRequests.some((r) => r.status === 'pending'));
 
   const approvedLimit = approvedCardRequest?.creditLimitApproved || userCardRequest?.creditLimitApproved;
-  const effectiveCreditLimit =
-    consumer?.creditLimit && consumer.creditLimit > 0
-      ? consumer.creditLimit
-      : (approvedLimit && approvedLimit > 0 ? approvedLimit : 50000);
 
   const [duesData, setDuesData] = useState<{
+    creditLimit?: number;
+    itvLimitPercent?: number;
+    usableCreditLimit?: number;
+    availableCredit?: number;
     totalOutstanding: number;
     nextEmiAmount: number;
     nextEmiDate: string;
@@ -118,6 +122,21 @@ export const HomeScreen: React.FC = () => {
     plans: DuesPlan[];
     allPlans?: DuesPlan[];
   } | null>(null);
+
+  const effectiveCreditLimit =
+    duesData?.creditLimit && duesData.creditLimit > 0
+      ? duesData.creditLimit
+      : consumer?.creditLimit && consumer.creditLimit > 0
+        ? consumer.creditLimit
+        : (approvedLimit && approvedLimit > 0 ? approvedLimit : 50000);
+
+  const effectiveItvPercent = normalizeItvPercent(
+    duesData?.itvLimitPercent ??
+      consumer?.itvLimitPercent ??
+      approvedCardRequest?.itvLimitPercent ??
+      userCardRequest?.itvLimitPercent,
+    100
+  );
 
   // Distinguish between brand-new user with 0 loans ever vs. returning user who cleared past loans
   const userAllPlans = useMemo(() => {
@@ -227,8 +246,14 @@ export const HomeScreen: React.FC = () => {
       const myMobile = consumerSession?.consumer?.mobile;
       if (!detail || (detail.consumerId !== myId && detail.mobile !== myMobile)) return;
 
-      if (detail.creditLimit !== undefined) {
-        useStore.getState().updateConsumerProfile(myId || '', { creditLimit: Number(detail.creditLimit) });
+      const updates: Partial<Consumer> = {};
+      if (detail.creditLimit !== undefined) updates.creditLimit = Number(detail.creditLimit);
+      if (detail.itvLimitPercent !== undefined) updates.itvLimitPercent = Number(detail.itvLimitPercent);
+      if (detail.cardStatus) updates.cardStatus = detail.cardStatus;
+      if (detail.cardApproved !== undefined) updates.cardApproved = detail.cardApproved;
+      if (detail.status) updates.status = detail.status;
+      if (Object.keys(updates).length > 0) {
+        useStore.getState().updateConsumerProfile(myId || '', updates);
       }
       handleSync();
     };
@@ -392,92 +417,102 @@ export const HomeScreen: React.FC = () => {
           );
         })()}
 
-        {/* Suspended Privilege Card Widget */}
+        {/* Suspended / Blocked Privilege Card Widget */}
         {isCardSuspended && !loading && (
           <div
             onClick={() => navigate('/app/cards')}
-            className="rounded-2xl p-4 bg-gradient-to-r from-[#201111] via-[#2A1515] to-[#201111] border border-amber-500/40 shadow-md cursor-pointer hover:border-amber-500 transition-all text-left"
+            className={`rounded-2xl p-4 bg-gradient-to-r from-[#201111] via-[#2A1515] to-[#201111] border shadow-md cursor-pointer transition-all text-left ${
+              isAccountBlocked
+                ? 'border-red-500/50 hover:border-red-400'
+                : 'border-amber-500/40 hover:border-amber-500'
+            }`}
           >
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${
+                  isAccountBlocked ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'
+                }`}>
                   <CreditCard className="w-3.5 h-3.5" />
                 </div>
                 <span className="text-xs font-bold text-white tracking-wide">AKR EMI Privilege Card</span>
               </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                Card Suspended
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1 ${
+                isAccountBlocked
+                  ? 'bg-red-500/20 text-red-300 border-red-500/40'
+                  : 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+              }`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isAccountBlocked ? 'bg-red-400' : 'bg-amber-400'}`} />
+                {isAccountBlocked ? 'Card Blocked' : 'Card Suspended'}
               </span>
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Your Privilege Card is temporarily suspended by store administration. New EMI financing plans cannot be assigned. Tap to view card details.
+              Your Privilege Card is currently {isAccountBlocked ? 'blocked' : 'temporarily suspended'} by store administration. New EMI financing plans cannot be assigned, while existing dues remain payable. Tap to view details.
             </p>
           </div>
         )}
 
         {/* Approved EMI Privilege Card & Borrowing Capacity Widget */}
-        {isCardApproved && !loading && (
-          <div
-            onClick={() => navigate('/app/cards')}
-            className="rounded-2xl p-4 bg-gradient-to-r from-[#17140B] via-[#241A0B] to-[#17140B] border border-akr-gold/40 shadow-md cursor-pointer hover:border-akr-gold transition-all text-left"
-          >
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-lg bg-akr-gold/20 text-akr-gold flex items-center justify-center">
-                  <CreditCard className="w-3.5 h-3.5" />
+        {isCardApproved && !loading && (() => {
+          const itv = calculateItvSummary(effectiveCreditLimit, effectiveItvPercent, duesData?.totalOutstanding || 0);
+          const usedPct = itv.usagePercent;
+          const availPct = Math.max(0, 100 - usedPct);
+          return (
+            <div
+              onClick={() => navigate('/app/cards')}
+              className="rounded-2xl p-4 bg-gradient-to-r from-[#17140B] via-[#241A0B] to-[#17140B] border border-akr-gold/40 shadow-md cursor-pointer hover:border-akr-gold transition-all text-left"
+            >
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="w-6 h-6 rounded-lg bg-akr-gold/20 text-akr-gold flex items-center justify-center">
+                    <CreditCard className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-xs font-bold text-white tracking-wide">AKR EMI Card Borrowing Limit</span>
                 </div>
-                <span className="text-xs font-bold text-white tracking-wide">AKR EMI Card Borrowing Limit</span>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Available to Borrow
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 py-2 border-y border-zinc-800/80 items-center">
-              <div>
-                <span className="text-[9px] uppercase tracking-wider text-emerald-400 font-bold block">Can Borrow</span>
-                <span className="text-sm sm:text-base font-extrabold text-emerald-400 font-sans">
-                  {formatCurrency(Math.max(0, effectiveCreditLimit - (duesData?.totalOutstanding || 0)))}
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1">
+                  ITV Limit: {itv.itvPercent}%
                 </span>
               </div>
-              <div className="border-x border-zinc-800/80 px-2 text-center">
-                <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-semibold block">Total Limit</span>
-                <span className="text-xs sm:text-sm font-bold text-akr-gold font-sans">{formatCurrency(effectiveCreditLimit)}</span>
+
+              <div className="grid grid-cols-3 gap-2 py-2 border-y border-zinc-800/80 items-center">
+                <div>
+                  <span className="text-[9px] uppercase tracking-wider text-emerald-400 font-bold block">Can Borrow</span>
+                  <span className="text-sm sm:text-base font-extrabold text-emerald-400 font-sans">
+                    {formatCurrency(itv.availableCredit)}
+                  </span>
+                  <span className="text-[9px] text-sky-300 font-mono block">
+                    Cap: {formatCurrency(itv.usableLimit)}
+                  </span>
+                </div>
+                <div className="border-x border-zinc-800/80 px-2 text-center">
+                  <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-semibold block">Card Limit</span>
+                  <span className="text-xs sm:text-sm font-bold text-akr-gold font-sans">{formatCurrency(effectiveCreditLimit)}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-semibold block">Active Dues</span>
+                  <span className="text-xs sm:text-sm font-bold text-zinc-300 font-sans">{formatCurrency(duesData?.totalOutstanding || 0)}</span>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-semibold block">Active Dues</span>
-                <span className="text-xs sm:text-sm font-bold text-zinc-300 font-sans">{formatCurrency(duesData?.totalOutstanding || 0)}</span>
+
+              {/* Credit Capacity Bar */}
+              <div className="mt-2.5 space-y-1">
+                <div className="h-1.5 w-full bg-zinc-800/90 rounded-full overflow-hidden flex">
+                  <div
+                    className="bg-amber-400 h-full rounded-full transition-all duration-500"
+                    style={{ width: `${usedPct}%` }}
+                  />
+                  <div
+                    className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+                    style={{ width: `${availPct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[9px] text-zinc-400 pt-0.5">
+                  <span>{usedPct}% Usage (of ITV Cap)</span>
+                  <span className="text-emerald-400 font-semibold">{availPct}% available to spend</span>
+                </div>
               </div>
             </div>
-
-            {/* Credit Capacity Bar */}
-            {(() => {
-              const outstanding = duesData?.totalOutstanding || 0;
-              const usedPct = effectiveCreditLimit > 0 ? Math.min(100, Math.round((outstanding / effectiveCreditLimit) * 100)) : 0;
-              const availPct = Math.max(0, 100 - usedPct);
-              return (
-                <div className="mt-2.5 space-y-1">
-                  <div className="h-1.5 w-full bg-zinc-800/90 rounded-full overflow-hidden flex">
-                    <div
-                      className="bg-amber-400 h-full rounded-full transition-all duration-500"
-                      style={{ width: `${usedPct}%` }}
-                    />
-                    <div
-                      className="bg-emerald-500 h-full rounded-full transition-all duration-500"
-                      style={{ width: `${availPct}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[9px] text-zinc-400 pt-0.5">
-                    <span>{usedPct}% used</span>
-                    <span className="text-emerald-400 font-semibold">{availPct}% available to spend</span>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-        )}
+          );
+        })()}
 
         {/* Your Dues Section (Exact Design from image copy.png with Pay Now button & clear dates) */}
         <div className="text-left space-y-3">

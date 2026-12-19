@@ -22,6 +22,10 @@ const {
   DEFAULT_CONSENT_TEXT,
   fetchCreditReport,
 } = require('../services/satmatService');
+const {
+  normalizeItvPercent,
+  calculateUsableItvLimit,
+} = require('../utils/creditLimit');
 
 function maskEmail(email) {
   if (!email || !email.includes('@')) return email;
@@ -117,14 +121,17 @@ router.post('/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid mobile, account number, or password' });
     }
 
-    if (consumer.status === 'blocked') {
-      return res.status(403).json({ error: 'Your account is blocked. Contact support.' });
-    }
-
+    // Allow suspended / blocked users to log in so they can clearly view their card status and settle existing EMIs
+    const cObj = consumer.toObject();
+    const itvLimitPercent = normalizeItvPercent(cObj.itvLimitPercent, 100);
     const session = {
       userType: 'consumer',
       token: `jwt-token-${consumer.id}`,
-      consumer: consumer.toObject(),
+      consumer: {
+        ...cObj,
+        itvLimitPercent,
+        usableCreditLimit: calculateUsableItvLimit(cObj.creditLimit, itvLimitPercent),
+      },
       expiresAt: new Date(Date.now() + 86400000).toISOString()
     };
 
@@ -338,9 +345,7 @@ const handleGoogleLogin = async (req, res) => {
       });
     }
 
-    if (consumer.status === 'blocked') {
-      return res.status(403).json({ error: 'Your account is blocked. Contact support.' });
-    }
+    // Allow suspended / blocked users to log in so they can view card status & settle existing EMIs
 
     // Link googleId / avatarUrl if not already saved
     let updated = false;
@@ -357,10 +362,16 @@ const handleGoogleLogin = async (req, res) => {
       await consumer.save();
     }
 
+    const cObj = consumer.toObject();
+    const itvLimitPercent = normalizeItvPercent(cObj.itvLimitPercent, 100);
     const session = {
       userType: 'consumer',
       token: `jwt-token-${consumer.id}`,
-      consumer: consumer.toObject(),
+      consumer: {
+        ...cObj,
+        itvLimitPercent,
+        usableCreditLimit: calculateUsableItvLimit(cObj.creditLimit, itvLimitPercent),
+      },
       expiresAt: new Date(Date.now() + 86400000).toISOString(),
     };
 
@@ -644,14 +655,31 @@ router.get('/profile', async (req, res) => {
 
   const consumer = await Consumer.findOne({ id: consumerId });
   if (!consumer) return res.status(404).json({ error: 'Consumer not found' });
-  return res.json(consumer);
+  const cObj = consumer.toObject();
+  const itvLimitPercent = normalizeItvPercent(cObj.itvLimitPercent, 100);
+  return res.json({
+    ...cObj,
+    itvLimitPercent,
+    usableCreditLimit: calculateUsableItvLimit(cObj.creditLimit, itvLimitPercent),
+  });
 });
 
 router.put('/profile', async (req, res) => {
   const consumerId = getConsumerId(req);
   if (!consumerId) return res.status(401).json({ error: 'Unauthorized' });
 
-  const updated = await Consumer.findOneAndUpdate({ id: consumerId }, { $set: req.body }, { new: true });
+  // Prevent consumer from self-modifying admin-controlled creditLimit, itvLimitPercent, cardStatus, or cardApproved
+  const {
+    creditLimit: _ignoredLimit,
+    itvLimitPercent: _ignoredItv,
+    usableCreditLimit: _ignoredUsable,
+    cardApproved: _ignoredApproved,
+    cardStatus: _ignoredCardStatus,
+    status: _ignoredStatus,
+    ...safeProfileUpdates
+  } = req.body || {};
+
+  const updated = await Consumer.findOneAndUpdate({ id: consumerId }, { $set: safeProfileUpdates }, { new: true });
   return res.json(updated);
 });
 
@@ -662,6 +690,8 @@ router.get('/dues', async (req, res) => {
 
   const consumer = await Consumer.findOne({ id: consumerId });
   const creditLimit = consumer ? (Number(consumer.creditLimit) || 0) : 0;
+  const itvLimitPercent = normalizeItvPercent(consumer?.itvLimitPercent, 100);
+  const usableCreditLimit = calculateUsableItvLimit(creditLimit, itvLimitPercent);
 
   const plans = await DuesPlan.find({ consumerId, status: 'active' });
   const allPlans = await DuesPlan.find({ consumerId });
@@ -696,10 +726,12 @@ router.get('/dues', async (req, res) => {
     }
   }
 
-  const availableCredit = Math.max(0, creditLimit - totalOutstanding);
+  const availableCredit = Math.max(0, usableCreditLimit - totalOutstanding);
 
   return res.json({
     creditLimit,
+    itvLimitPercent,
+    usableCreditLimit,
     availableCredit,
     totalOutstanding,
     nextEmiAmount,
@@ -1144,7 +1176,8 @@ router.post('/cards/apply', async (req, res) => {
       ...safeBody
     } = req.body;
 
-    const selectedBureau = (process.env.SATMAT_BUREAU || 'crif').toLowerCase() === 'transunion' ? 'transunion' : 'crif';
+    // Strictly CRIF High Mark only
+    const selectedBureau = 'crif';
     let resolvedReport = null;
     let cibilStatus = 'pending';
     let cibilErrorMessage = undefined;

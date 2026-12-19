@@ -44,6 +44,8 @@ export interface Consumer {
   createdAt: string;
   cardApproved?: boolean; // Only approved users appear in admin consumers page
   creditLimit?: number; // Credit limit assigned by admin e.g. 50000
+  itvLimitPercent?: number; // Admin-controlled purchase percentage (1-100), e.g. 50
+  usableCreditLimit?: number; // Computed usable ITV purchase cap: creditLimit * itvLimitPercent / 100
   cardStatus?: 'not_applied' | 'pending' | 'approved' | 'rejected' | 'suspended';
   cardNumber?: string; // Formatted masked card number e.g. '5123 •••• •••• 8842'
   totalOutstanding?: number; // Computed active dues
@@ -313,6 +315,7 @@ export interface CardRequest {
   status: CardRequestStatus;
   adminRemarks?: string;
   creditLimitApproved?: number;
+  itvLimitPercent?: number;
   consumerOutstanding?: number;
   activePlansCount?: number;
   matchedConsumerName?: string;

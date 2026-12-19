@@ -109,7 +109,7 @@ function buildCibilPdfDocument(request: CardRequest, report: CibilReport): jsPDF
   doc.text(`${score} / 900`, margin + 5, y + 13);
 
   doc.setFontSize(9);
-  doc.text(`${(report.scoreBand || 'Checked').toUpperCase()}  (${report.scoreName || 'CIBILTransUnionScore3'})`, margin + 5, y + 20);
+  doc.text(`${(report.scoreBand || 'Checked').toUpperCase()}  (${report.scoreName || 'PERFORM CONSUMER 2.2'})`, margin + 5, y + 20);
 
   doc.setTextColor(40, 45, 55);
   doc.setFontSize(8.5);

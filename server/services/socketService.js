@@ -55,6 +55,7 @@ function emitConsumerUpdated(consumer) {
     consumerId: consumer.id,
     mobile: consumer.mobile,
     creditLimit: consumer.creditLimit !== undefined ? Number(consumer.creditLimit) : 50000,
+    itvLimitPercent: consumer.itvLimitPercent !== undefined ? Number(consumer.itvLimitPercent) : 100,
     cardApproved: consumer.cardApproved,
     cardStatus: consumer.cardStatus,
     status: consumer.status,

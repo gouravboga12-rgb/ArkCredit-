@@ -230,12 +230,20 @@ export const useStore = create<StoreState>()(
           }
         }
 
-        // Keep cardRequests limit in sync if creditLimit changed
+        // Keep cardRequests limit & ITV % in sync if creditLimit or itvLimitPercent changed
         let newCardRequests = cardRequests;
-        if (updates.creditLimit !== undefined) {
+        if (updates.creditLimit !== undefined || updates.itvLimitPercent !== undefined) {
           newCardRequests = cardRequests.map((r) =>
             r.consumerId === consumerId
-              ? { ...r, creditLimitApproved: Number(updates.creditLimit) }
+              ? {
+                  ...r,
+                  ...(updates.creditLimit !== undefined
+                    ? { creditLimitApproved: Number(updates.creditLimit) }
+                    : {}),
+                  ...(updates.itvLimitPercent !== undefined
+                    ? { itvLimitPercent: Number(updates.itvLimitPercent) }
+                    : {}),
+                }
               : r
           );
         }
@@ -1260,7 +1268,14 @@ export const useStore = create<StoreState>()(
             const live = updatedConsumers.find(
               (c: Consumer) => c.id === cSession!.consumer.id || c.mobile === cSession!.consumer.mobile
             );
-            if (live && (live.cardApproved !== cSession.consumer.cardApproved || live.creditLimit !== cSession.consumer.creditLimit)) {
+            if (
+              live &&
+              (live.cardApproved !== cSession.consumer.cardApproved ||
+                live.creditLimit !== cSession.consumer.creditLimit ||
+                live.itvLimitPercent !== cSession.consumer.itvLimitPercent ||
+                live.cardStatus !== cSession.consumer.cardStatus ||
+                live.status !== cSession.consumer.status)
+            ) {
               const updatedSession = { ...cSession, consumer: live };
               useStore.setState({ consumerSession: updatedSession });
               localStorage.setItem('akr_consumer_session', JSON.stringify(updatedSession));

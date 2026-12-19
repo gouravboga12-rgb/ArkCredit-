@@ -41,6 +41,7 @@ import { useStore } from '../../../store';
 import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
 import { Consumer, DueStatus, DuesPlan, Payment, PlanType, PlanCategory } from '../../../core/types';
 import { formatCurrency, formatDisplayDate, maskAccount, formatDateOnlyIST } from '../../../core/formatters';
+import { calculateItvSummary } from '../../../core/domain';
 import {
   adminConsumerFormSchema,
   AdminConsumerFormData,
@@ -239,6 +240,8 @@ export const ConsumerManagementScreen: React.FC = () => {
               ? {
                   ...c,
                   creditLimit: detail.creditLimit !== undefined ? Number(detail.creditLimit) : c.creditLimit,
+                  itvLimitPercent:
+                    detail.itvLimitPercent !== undefined ? Number(detail.itvLimitPercent) : c.itvLimitPercent,
                   cardApproved: detail.cardApproved !== undefined ? detail.cardApproved : c.cardApproved,
                   cardStatus: detail.cardStatus || c.cardStatus,
                   status: detail.status || c.status,
@@ -553,25 +556,31 @@ export const ConsumerManagementScreen: React.FC = () => {
       setDuesFormError(null);
       const principal = Number(data.principal) || 0;
 
-      // Card suspension check
-      if (!editingDuesPlan && targetConsumerForDues.cardStatus === 'suspended') {
+      // Card suspension / blocked check
+      if (
+        !editingDuesPlan &&
+        (targetConsumerForDues.cardStatus === 'suspended' ||
+          targetConsumerForDues.status === 'blocked' ||
+          targetConsumerForDues.status === 'inactive')
+      ) {
         setDuesFormError(
-          `Customer Privilege Card is currently SUSPENDED! New EMI plans cannot be assigned to ${targetConsumerForDues.name} while their card is suspended. Please reactivate their card under Privilege Card Requests before proceeding.`
+          `Customer Privilege Card is currently ${targetConsumerForDues.status === 'blocked' ? 'BLOCKED' : 'SUSPENDED'}! New EMI plans cannot be assigned to ${targetConsumerForDues.name} until reactivated.`
         );
         return;
       }
 
-      // Real-time credit limit enforcement
+      // Real-time ITV credit limit enforcement
       const consumerLimit = Number(targetConsumerForDues.creditLimit) || 0;
       const currentOutstanding = Number(targetConsumerForDues.totalOutstanding) || 0;
       const adjustedOutstanding = editingDuesPlan
         ? Math.max(0, currentOutstanding - (Number(editingDuesPlan.outstandingAmount) || 0))
         : currentOutstanding;
-      const availableBalance = Math.max(0, consumerLimit - adjustedOutstanding);
+      const itv = calculateItvSummary(consumerLimit, targetConsumerForDues.itvLimitPercent, adjustedOutstanding);
+      const availableBalance = itv.availableCredit;
 
       if (principal > availableBalance) {
         setDuesFormError(
-          `Credit limit exceeded! Customer's available credit balance is ${formatCurrency(availableBalance)}, but requested principal is ${formatCurrency(principal)}. Please upgrade credit limit before proceeding.`
+          `ITV Purchase Limit exceeded (${itv.itvPercent}% of ₹${consumerLimit.toLocaleString('en-IN')} = ₹${itv.usableLimit.toLocaleString('en-IN')})! Customer's available balance is ${formatCurrency(availableBalance)}, but requested principal is ${formatCurrency(principal)}.`
         );
         return;
       }
@@ -1028,7 +1037,7 @@ export const ConsumerManagementScreen: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* Approved Limit */}
+                    {/* Approved Limit & ITV % */}
                     <td className="py-3.5 px-4 font-mono text-zinc-200">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-white text-xs">{formatCurrency(c.creditLimit || 50000)}</span>
@@ -1041,6 +1050,14 @@ export const ConsumerManagementScreen: React.FC = () => {
                           Upgrade
                         </button>
                       </div>
+                      {(() => {
+                        const itv = calculateItvSummary(c.creditLimit || 50000, c.itvLimitPercent, c.totalOutstanding || 0);
+                        return (
+                          <span className="block text-[10px] text-sky-300 mt-0.5">
+                            ITV: {itv.itvPercent}% ({formatCurrency(itv.usableLimit)})
+                          </span>
+                        );
+                      })()}
                     </td>
 
                     {/* Active Dues */}
@@ -1051,10 +1068,9 @@ export const ConsumerManagementScreen: React.FC = () => {
                     {/* Available to Borrow */}
                     <td className="py-3.5 px-4 font-sans">
                       {(() => {
-                        const limit = Number(c.creditLimit) || 50000;
-                        const dues = Number(c.totalOutstanding) || 0;
-                        const available = Math.max(0, limit - dues);
-                        const availPct = limit > 0 ? Math.round((available / limit) * 100) : 0;
+                        const itv = calculateItvSummary(c.creditLimit || 50000, c.itvLimitPercent, c.totalOutstanding || 0);
+                        const available = itv.availableCredit;
+                        const availPct = Math.max(0, 100 - itv.usagePercent);
                         return (
                           <div>
                             <div className="flex items-center gap-1.5">
@@ -1513,11 +1529,12 @@ export const ConsumerManagementScreen: React.FC = () => {
               const adjustedOutstanding = editingDuesPlan
                 ? Math.max(0, consumerOutstanding - (Number(editingDuesPlan.outstandingAmount) || 0))
                 : consumerOutstanding;
-              const availableCredit = Math.max(0, consumerCreditLimit - adjustedOutstanding);
+              const itv = calculateItvSummary(consumerCreditLimit, targetConsumerForDues.itvLimitPercent, adjustedOutstanding);
+              const availableCredit = itv.availableCredit;
               const principalNum = Number(duesPrincipal) || 0;
               const isLimitExceeded = principalNum > availableCredit;
               const shortfall = Math.max(0, principalNum - availableCredit);
-              const recommendedLimit = adjustedOutstanding + principalNum;
+              const recommendedLimit = Math.ceil(((adjustedOutstanding + principalNum) * 100) / itv.itvPercent);
 
               return (
                 <div className="space-y-3">
@@ -2055,10 +2072,15 @@ export const ConsumerManagementScreen: React.FC = () => {
               const adjustedOutstanding = editingDuesPlan
                 ? Math.max(0, consumerOutstanding - (Number(editingDuesPlan.outstandingAmount) || 0))
                 : consumerOutstanding;
-              const availableCredit = Math.max(0, consumerCreditLimit - adjustedOutstanding);
+              const itv = calculateItvSummary(consumerCreditLimit, targetConsumerForDues.itvLimitPercent, adjustedOutstanding);
+              const availableCredit = itv.availableCredit;
               const principalNum = Number(duesPrincipal) || 0;
               const isLimitExceeded = principalNum > availableCredit;
-              const isSuspended = !editingDuesPlan && targetConsumerForDues.cardStatus === 'suspended';
+              const isSuspended =
+                !editingDuesPlan &&
+                (targetConsumerForDues.cardStatus === 'suspended' ||
+                  targetConsumerForDues.status === 'blocked' ||
+                  targetConsumerForDues.status === 'inactive');
 
               return (
                 <div className="pt-2">
