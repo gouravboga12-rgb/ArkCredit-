@@ -1058,12 +1058,13 @@ export const SuspendedUsersScreen: React.FC = () => {
                     Card Limit (₹)
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={editCreditLimit}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={editCreditLimit ? String(editCreditLimit) : ''}
                     onChange={(e) => {
-                      setEditCreditLimit(Number(e.target.value) || 0);
+                      const digits = e.target.value.replace(/[^0-9]/g, '');
+                      setEditCreditLimit(digits ? Number(digits) : 0);
                       setConfirmStep(false);
                     }}
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-white text-sm focus:outline-none focus:border-gold-500"
@@ -1090,12 +1091,14 @@ export const SuspendedUsersScreen: React.FC = () => {
                     LTV Limit (%)
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={editLtvPercent}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={editLtvPercent ? String(editLtvPercent) : ''}
                     onChange={(e) => {
-                      setEditLtvPercent(Number(e.target.value) || 100);
+                      const digits = e.target.value.replace(/[^0-9]/g, '');
+                      const parsed = digits ? Math.min(100, Number(digits)) : 100;
+                      setEditLtvPercent(parsed);
                       setConfirmStep(false);
                     }}
                     className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-white text-sm focus:outline-none focus:border-gold-500"

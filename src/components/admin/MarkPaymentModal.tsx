@@ -461,11 +461,15 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
                     <div className="relative">
                       <IndianRupee className="w-3.5 h-3.5 text-akr-gold absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
-                        type="number"
-                        min={1}
-                        max={fullWithFee}
-                        value={amount || ''}
-                        onChange={(e) => setAmount(Number(e.target.value) || 0)}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={amount ? String(amount) : ''}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/[^0-9]/g, '');
+                          setAmount(digits ? Number(digits) : 0);
+                        }}
+                        placeholder="Enter exact amount"
                         className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-8 pr-3 py-2 text-xs font-mono font-bold outline-none focus:border-akr-gold"
                         required
                       />

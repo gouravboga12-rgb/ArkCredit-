@@ -723,15 +723,16 @@ export const PayDuesScreen: React.FC = () => {
                         ₹
                       </span>
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
                         placeholder={
                           hasOverdue
                             ? `Min ${mandatoryOverdueTotal} • Max ${totalPayableWithFee}`
                             : `Max ${totalPayableWithFee}`
                         }
                         value={customAmount}
-                        max={totalPayableWithFee}
-                        onChange={(e) => setCustomAmount(e.target.value)}
+                        onChange={(e) => setCustomAmount(e.target.value.replace(/[^0-9]/g, ''))}
                         className={`w-full pl-8 pr-4 py-2 bg-akr-bg border rounded-lg text-sm text-white outline-none ${
                           isCustomBelowMandatory
                             ? 'border-red-500 focus:border-red-500 ring-1 ring-red-500'

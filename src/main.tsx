@@ -9,6 +9,31 @@ import './index.css';
 // Initialize real-time WebSocket connection to EC2 backend
 initRealtimeSocket();
 
+// Prevent accidental scroll-wheel or ArrowUp/Down value changes on all number inputs
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'wheel',
+    () => {
+      const active = document.activeElement as HTMLInputElement | null;
+      if (active && active.tagName === 'INPUT' && active.type === 'number') {
+        active.blur();
+      }
+    },
+    { passive: true }
+  );
+  document.addEventListener('keydown', (e) => {
+    const target = e.target as HTMLInputElement | null;
+    if (
+      target &&
+      target.tagName === 'INPUT' &&
+      target.type === 'number' &&
+      (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+    ) {
+      e.preventDefault();
+    }
+  });
+}
+
 const GOOGLE_CLIENT_ID =
   (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID ||
   '232128680969-40svrvaucn77qbq49oif07iqhvb2ru3e.apps.googleusercontent.com';

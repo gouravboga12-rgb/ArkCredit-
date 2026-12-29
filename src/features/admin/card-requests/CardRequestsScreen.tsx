@@ -1556,9 +1556,14 @@ export const CardRequestsScreen: React.FC = () => {
               </div>
 
               <input
-                type="number"
-                value={creditLimit}
-                onChange={(e) => setCreditLimit(Number(e.target.value))}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={creditLimit ? String(creditLimit) : ''}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[^0-9]/g, '');
+                  setCreditLimit(digits ? Number(digits) : 0);
+                }}
                 placeholder="50000"
                 className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl px-3 py-2.5 text-xs outline-none focus:border-akr-gold font-mono font-bold"
               />

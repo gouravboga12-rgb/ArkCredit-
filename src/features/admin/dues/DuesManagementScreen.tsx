@@ -2041,10 +2041,14 @@ export const DuesManagementScreen: React.FC = () => {
               </div>
 
               <input
-                type="number"
-                min="0"
-                value={manualOverdueFee}
-                onChange={(e) => setManualOverdueFee(Number(e.target.value))}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={manualOverdueFee ? String(manualOverdueFee) : ''}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[^0-9]/g, '');
+                  setManualOverdueFee(digits ? Number(digits) : 0);
+                }}
                 placeholder="250"
                 className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl px-3 py-2 text-xs font-mono font-bold outline-none focus:border-red-500"
               />
