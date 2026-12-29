@@ -919,6 +919,7 @@ router.post('/razorpay/verify-payment', async (req, res) => {
       status: 'success',
       reference: `RZP/${razorpay_payment_id}`,
       source: 'online',
+      recordedBy: consumer?.name ? `Customer (${consumer.name})` : 'Customer (Online)',
       createdAt: new Date().toISOString(),
     });
 
@@ -1013,7 +1014,8 @@ router.post('/payments/initiate', async (req, res) => {
       mode: mode || 'UPI',
       status: 'success',
       reference: `UPI/${Math.floor(100000000000 + Math.random() * 900000000000)}`,
-      source: 'online'
+      source: 'online',
+      recordedBy: 'Customer (Online)',
     });
 
     return res.json({

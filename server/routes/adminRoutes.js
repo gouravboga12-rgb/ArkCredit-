@@ -256,6 +256,38 @@ router.get('/consumers/:id/dues', async (req, res) => {
   }
 });
 
+// 5b. Complete Consumer EMI & Payment Ledger (all plans separately + verified payments)
+router.get('/consumers/:id/ledger', async (req, res) => {
+  try {
+    const [consumer, plans, payments] = await Promise.all([
+      Consumer.findOne({ id: req.params.id }).lean(),
+      DuesPlan.find({ consumerId: req.params.id }).sort({ createdAt: -1 }),
+      Payment.find({ consumerId: req.params.id }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    if (!consumer) {
+      return res.status(404).json({ error: 'Consumer not found.' });
+    }
+
+    const enrichedPlans = plans.map((p) => enrichPlanWithOverdue(p));
+    const ltvLimitPercent = normalizeLtvPercent(consumer.ltvLimitPercent ?? consumer.itvLimitPercent, 100);
+    const creditLimit = Number(consumer.creditLimit) || 0;
+    const usableCreditLimit = calculateUsableLtvLimit(creditLimit, ltvLimitPercent);
+
+    return res.json({
+      consumer: {
+        ...consumer,
+        ltvLimitPercent,
+        usableCreditLimit,
+      },
+      plans: enrichedPlans,
+      payments,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // 6. Plans & Dues (Both /plans and /dues aliases supported)
 router.get(['/plans', '/dues'], async (req, res) => {
   try {
@@ -562,8 +594,9 @@ router.get('/payments', async (req, res) => {
 router.post(['/payments/offline', '/plans/:planId/mark-paid'], async (req, res) => {
   try {
     const planIdFromParam = req.params.planId;
-    const { consumerId: bodyConsumerId, planId: bodyPlanId, amount, mode, reference, date, installmentDescription } = req.body;
+    const { consumerId: bodyConsumerId, planId: bodyPlanId, amount, mode, reference, date, installmentDescription, adminName } = req.body;
     const targetPlanId = planIdFromParam || bodyPlanId;
+    const actorName = (adminName && String(adminName).trim()) || 'Admin';
     const payAmt = Number(amount);
 
     if (!payAmt || isNaN(payAmt) || payAmt <= 0) {
@@ -630,6 +663,7 @@ router.post(['/payments/offline', '/plans/:planId/mark-paid'], async (req, res) 
       status: 'success',
       reference: reference || `ADM-${Date.now().toString().slice(-6)}`,
       source: 'offline_admin',
+      recordedBy: actorName,
       createdAt: date ? new Date(date).toISOString() : new Date().toISOString(),
     });
 
@@ -639,7 +673,7 @@ router.post(['/payments/offline', '/plans/:planId/mark-paid'], async (req, res) 
         id: `notif_${Date.now().toString(36)}`,
         consumerId: consumer.id,
         title: `Payment Confirmed: ${planTitle}`,
-        message: `Admin marked ₹${payAmt.toLocaleString('en-IN')} as paid (${mode || 'CASH'})${lateFeePaid > 0 ? ` including ₹${lateFeePaid.toLocaleString('en-IN')} late fee` : ''}. Ref: ${payment.reference}.`,
+        message: `${actorName} marked ₹${payAmt.toLocaleString('en-IN')} as paid (${mode || 'CASH'})${lateFeePaid > 0 ? ` including ₹${lateFeePaid.toLocaleString('en-IN')} late fee` : ''}. Ref: ${payment.reference}.`,
         type: 'payment_confirmation',
         read: false,
       });
@@ -647,7 +681,7 @@ router.post(['/payments/offline', '/plans/:planId/mark-paid'], async (req, res) 
     }
 
     await logActivity(
-      'Admin',
+      actorName,
       'RECORD_OFFLINE_PAYMENT',
       consumerId,
       consumer?.name || txnRef,

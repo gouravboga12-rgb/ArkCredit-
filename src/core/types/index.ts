@@ -143,6 +143,7 @@ export interface Payment {
   status: PaymentStatus;
   reference: string; // UTR or receipt number
   source: PaymentSource;
+  recordedBy?: string; // Customer name (Online) or Admin name (Offline)
   createdAt: string; // ISO timestamp
   consumerName?: string;
   consumerAccountNumber?: string;
@@ -361,4 +362,10 @@ export interface SuspendedUserRecord {
   adminRemarks?: string;
   suspendedAt?: string;
   createdAt: string;
+}
+
+export interface ConsumerLedgerData {
+  consumer: Consumer;
+  plans: DuesPlan[];
+  payments: Payment[];
 }

@@ -19,6 +19,7 @@ const PaymentSchema = new mongoose.Schema({
   status: { type: String, enum: ['success', 'failed', 'pending'], default: 'success' },
   reference: { type: String, default: '' },
   source: { type: String, default: 'online' },
+  recordedBy: { type: String, default: '' },
   receiptUrl: { type: String },
   createdAt: { type: String, default: () => new Date().toISOString() }
 });

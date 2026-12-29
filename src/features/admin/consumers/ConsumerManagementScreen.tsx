@@ -35,6 +35,7 @@ import {
   TrendingUp,
   UserCheck,
   Ban,
+  BookOpen,
 } from 'lucide-react';
 import { adminApi } from '../../../core/api';
 import { useStore } from '../../../store';
@@ -43,6 +44,7 @@ import { Consumer, DueStatus, DuesPlan, Payment, PlanType, PlanCategory } from '
 import { formatCurrency, formatDisplayDate, maskAccount, formatDateOnlyIST } from '../../../core/formatters';
 import { calculateLtvSummary } from '../../../core/domain';
 import { MarkPaymentModal } from '../../../components/admin/MarkPaymentModal';
+import { ConsumerLedgerModal } from '../../../components/admin/ConsumerLedgerModal';
 import {
   adminConsumerFormSchema,
   AdminConsumerFormData,
@@ -74,6 +76,7 @@ export const ConsumerManagementScreen: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingConsumer, setEditingConsumer] = useState<any | null>(null);
   const [viewingConsumer, setViewingConsumer] = useState<any | null>(null);
+  const [ledgerConsumer, setLedgerConsumer] = useState<Consumer | null>(null);
   const [consumerDues, setConsumerDues] = useState<DuesPlan[]>([]);
   const [consumerPayments, setConsumerPayments] = useState<Payment[]>([]);
 
@@ -1180,6 +1183,13 @@ export const ConsumerManagementScreen: React.FC = () => {
                           </button>
                         )}
                         <button
+                          onClick={() => setLedgerConsumer(c)}
+                          className="p-1.5 rounded-lg text-akr-gold/90 hover:text-akr-gold hover:bg-akr-gold/15 transition-colors cursor-pointer"
+                          title="Open Customer EMI & Payment Ledger"
+                        >
+                          <BookOpen className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => openView(c)}
                           className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
                           title="View Full Profile & Credentials"
@@ -1338,9 +1348,9 @@ export const ConsumerManagementScreen: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-zinc-800">
                   <span className="text-[11px] text-zinc-400 font-mono">{c.mobile}</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {c.cardStatus === 'suspended' ? (
                       <button
                         type="button"
@@ -1360,6 +1370,14 @@ export const ConsumerManagementScreen: React.FC = () => {
                         Add EMI
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setLedgerConsumer(c)}
+                      className="px-2.5 py-1 rounded bg-[#1E1B13] border border-akr-gold/40 text-akr-gold text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <BookOpen className="w-3 h-3" />
+                      Ledger
+                    </button>
                     <button
                       onClick={() => openView(c)}
                       className="px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 text-xs font-semibold"
@@ -2409,18 +2427,28 @@ export const ConsumerManagementScreen: React.FC = () => {
 
             {/* Dues Plans with Direct Add, Edit and Delete Buttons */}
             <div>
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <h4 className="text-xs font-bold text-white uppercase tracking-wider">
                   Active Dues Plans ({consumerDues.length})
                 </h4>
-                <button
-                  type="button"
-                  onClick={() => openAddDues(viewingConsumer)}
-                  className="px-3 py-1.5 rounded-lg bg-akr-gold text-black font-bold text-xs flex items-center gap-1 hover:bg-akr-gold-light transition-all shadow-md active:scale-95"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Add New EMI / Dues Plan</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLedgerConsumer(viewingConsumer)}
+                    className="px-3 py-1.5 rounded-lg bg-[#1E1B13] border border-akr-gold/40 text-akr-gold hover:bg-akr-gold hover:text-black font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Open Full Ledger</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAddDues(viewingConsumer)}
+                    className="px-3 py-1.5 rounded-lg bg-akr-gold text-black font-bold text-xs flex items-center gap-1 hover:bg-akr-gold-light transition-all shadow-md active:scale-95"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add New EMI / Dues Plan</span>
+                  </button>
+                </div>
               </div>
 
               {consumerDues.length > 0 ? (
@@ -2634,6 +2662,15 @@ export const ConsumerManagementScreen: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Full Customer EMI & Payment Ledger Modal (Per-EMI + Day-Wise Filter) */}
+      <ConsumerLedgerModal
+        isOpen={!!ledgerConsumer}
+        onClose={() => setLedgerConsumer(null)}
+        consumer={ledgerConsumer}
+        onMarkPaid={(consumerId, planId) => setMarkPaidTarget({ consumerId, planId })}
+        zIndexClass="z-[110]"
+      />
 
       {/* Searchable Mark Payment Done Modal (with Confirmation) */}
       <MarkPaymentModal

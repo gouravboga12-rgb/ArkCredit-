@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { adminApi } from '../../core/api';
+import { useStore } from '../../store';
 import { broadcastLocalRealtimeEvent } from '../../core/realtime/socket';
 import { Consumer, DuesPlan, PaymentMode } from '../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../core/formatters';
@@ -32,6 +33,7 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
   initialPlanId = '',
   onSuccess,
 }) => {
+  const adminSession = useStore((state) => state.adminSession);
   const [consumerSearch, setConsumerSearch] = useState('');
   const [selectedConsumerId, setSelectedConsumerId] = useState(initialConsumerId);
   const [consumerPlans, setConsumerPlans] = useState<DuesPlan[]>([]);
@@ -204,6 +206,7 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
         mode,
         reference: reference.trim(),
         date,
+        adminName: adminSession?.admin?.name || 'Admin',
       });
 
       broadcastLocalRealtimeEvent('PAYMENT_RECEIVED', {

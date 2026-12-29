@@ -2148,7 +2148,7 @@ export const DuesManagementScreen: React.FC = () => {
             const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
 
             const matchingPayments = ledgerPayments
-              .filter((pay) => pay.planId === plan.id || pay.consumerId === plan.consumerId)
+              .filter((pay) => pay.planId === plan.id)
               .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
             const installments = Array.from({ length: totalEmis }, (_, i) => {
@@ -2312,9 +2312,22 @@ export const DuesManagementScreen: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono text-[10px] text-zinc-300">
                               {inst.payment ? (
-                                <span className="uppercase px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700">
-                                  {inst.payment.mode || 'UPI'}
-                                </span>
+                                <div className="inline-flex flex-col items-end gap-0.5">
+                                  <span className="uppercase px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700">
+                                    {inst.payment.mode || 'UPI'}
+                                  </span>
+                                  <span
+                                    className={`text-[9px] font-bold ${
+                                      String(inst.payment.source || '').startsWith('offline')
+                                        ? 'text-amber-300'
+                                        : 'text-emerald-400'
+                                    }`}
+                                  >
+                                    {String(inst.payment.source || '').startsWith('offline')
+                                      ? `Admin${inst.payment.recordedBy ? ` (${inst.payment.recordedBy})` : ''}`
+                                      : inst.payment.recordedBy || 'Customer'}
+                                  </span>
+                                </div>
                               ) : (
                                 '—'
                               )}

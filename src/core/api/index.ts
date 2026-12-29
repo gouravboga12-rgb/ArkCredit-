@@ -23,6 +23,7 @@ import {
   GoogleCheckResponse,
   RegisteredUser,
   SuspendedUserRecord,
+  ConsumerLedgerData,
 } from '../types';
 
 export class ApiClientError extends Error {
@@ -445,6 +446,9 @@ export const adminApi = {
       planTypeName: string;
     }>>('/admin/payments', {}, 'admin'),
 
+  getConsumerLedger: (consumerId: string) =>
+    request<ConsumerLedgerData>(`/admin/consumers/${consumerId}/ledger`, {}, 'admin'),
+
   recordOfflinePayment: (data: {
     consumerId: string;
     planId: string;
@@ -453,6 +457,7 @@ export const adminApi = {
     reference: string;
     date: string;
     installmentDescription?: string;
+    adminName?: string;
   }) =>
     request<PaymentResult>('/admin/payments/offline', {
       method: 'POST',
