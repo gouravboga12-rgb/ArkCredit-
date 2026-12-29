@@ -509,7 +509,7 @@ export const CardRequestsScreen: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 space-y-6">
       {/* Toast Feedback */}
       {toastMessage && (
         <div className="fixed top-5 right-5 z-50 p-3.5 rounded-xl bg-emerald-950/90 border border-emerald-600/80 text-emerald-200 text-xs font-semibold shadow-2xl flex items-center gap-2 animate-bounce">

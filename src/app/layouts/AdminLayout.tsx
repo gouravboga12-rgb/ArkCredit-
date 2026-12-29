@@ -286,12 +286,12 @@ export const AdminLayout: React.FC = () => {
       </aside>
 
       {/* Main Admin Content Area */}
-      <main className="flex-1 min-w-0 bg-[#0F0F11] overflow-y-auto pb-20 lg:pb-0">
+      <main className="flex-1 min-w-0 bg-[#0F0F11] overflow-y-auto overflow-x-hidden pb-24 lg:pb-6">
         <Outlet />
       </main>
 
       {/* Mobile & Tablet Bottom Quick Navigation Bar */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121215]/95 backdrop-blur-md border-t border-akr-border/80 px-2 py-1.5 flex items-center justify-around shadow-2xl">
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121215]/95 backdrop-blur-md border-t border-akr-border/80 px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-center justify-around shadow-2xl">
         {quickNavItems.map((item) => {
           const Icon = item.icon;
           const isActive = location.pathname === item.path;

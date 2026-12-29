@@ -760,7 +760,7 @@ export const ConsumerManagementScreen: React.FC = () => {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 space-y-6">
       {/* Toast Feedback */}
       {successToast && (
         <div className="fixed top-5 right-5 z-50 p-3.5 rounded-xl bg-emerald-950/90 border border-emerald-600/80 text-emerald-200 text-xs font-semibold shadow-2xl flex items-center gap-2 animate-bounce">
@@ -809,10 +809,10 @@ export const ConsumerManagementScreen: React.FC = () => {
             setShowModalPassword(false);
             setIsAddModalOpen(true);
           }}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light transition-all shadow-md active:scale-95"
+          className="self-start sm:self-auto whitespace-nowrap flex items-center gap-2 px-4 py-2.5 rounded-xl bg-akr-gold text-black font-bold text-xs hover:bg-akr-gold-light transition-all shadow-md active:scale-95"
         >
           <Plus className="w-4 h-4" />
-          <span>+ Add New Consumer</span>
+          <span>Add New Consumer</span>
         </button>
       </div>
 
@@ -1541,6 +1541,7 @@ export const ConsumerManagementScreen: React.FC = () => {
               : `Assign EMI Plan to ${targetConsumerForDues.name}`
           }
           maxWidth="lg"
+          zIndexClass="z-[120]"
         >
           <form onSubmit={duesForm.handleSubmit(handleCreateDuesPlan, handleDuesFormValidationError)} className="space-y-4 text-left">
             {/* Consumer Context & Credit Limit Management Dashboard */}
@@ -2140,6 +2141,7 @@ export const ConsumerManagementScreen: React.FC = () => {
           onClose={() => setConsumerToDelete(null)}
           title="Confirm Permanent Deletion"
           maxWidth="sm"
+          zIndexClass="z-[130]"
         >
           <div className="text-left space-y-4">
             <div className="flex items-center gap-3 p-3 rounded-xl bg-red-950/40 border border-red-800/50 text-red-200">
@@ -2184,6 +2186,7 @@ export const ConsumerManagementScreen: React.FC = () => {
           onClose={() => setPlanToDelete(null)}
           title="Confirm Delete EMI / Dues Plan"
           maxWidth="sm"
+          zIndexClass="z-[130]"
         >
           <div className="text-left space-y-4">
             <div className="flex items-center gap-3 p-3 rounded-xl bg-red-950/40 border border-red-800/50 text-red-200">
@@ -2425,64 +2428,65 @@ export const ConsumerManagementScreen: React.FC = () => {
                   {consumerDues.map((p) => (
                     <div
                       key={p.id}
-                      className="p-3.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-zinc-700 transition-colors"
+                      className="p-3.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs flex flex-col gap-3 hover:border-zinc-700 transition-colors"
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <h5 className="font-bold text-white text-sm">{p.title}</h5>
-                          <StatusBadge status={p.status === 'active' ? 'Active' : 'Closed'} size="sm" />
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h5 className="font-bold text-white text-sm">{p.title}</h5>
+                            <StatusBadge status={p.status === 'active' ? 'Active' : 'Closed'} size="sm" />
+                          </div>
+                          <p className="text-[11px] text-zinc-400 font-mono break-words">
+                            Ref: <span className="text-zinc-200">{p.referenceNumber}</span> • Next Due:{' '}
+                            <span className="text-akr-gold">{p.nextEmiDate ? formatDisplayDate(p.nextEmiDate) : 'N/A'}</span>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
+                            <span>Principal: <strong className="text-zinc-200">{formatCurrency(p.principal)}</strong></span>
+                            <span>Interest: <strong className="text-zinc-200">{formatCurrency(p.interest)}</strong></span>
+                            <span>Fee: <strong className="text-zinc-200">{formatCurrency(p.processingFee)}</strong></span>
+                            <span>Schedule: <strong className="text-zinc-200">{p.totalEmis - p.remainingEmis}/{p.totalEmis} EMIs</strong> ({p.tenureMonths || p.totalEmis} Mo)</span>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-zinc-400 font-mono">
-                          Ref: <span className="text-zinc-200">{p.referenceNumber}</span> • Next Due:{' '}
-                          <span className="text-akr-gold">{p.nextEmiDate ? formatDisplayDate(p.nextEmiDate) : 'N/A'}</span>
-                        </p>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
-                          <span>Principal: <strong className="text-zinc-200">{formatCurrency(p.principal)}</strong></span>
-                          <span>Interest: <strong className="text-zinc-200">{formatCurrency(p.interest)}</strong></span>
-                          <span>Fee: <strong className="text-zinc-200">{formatCurrency(p.processingFee)}</strong></span>
-                          <span>Schedule: <strong className="text-zinc-200">{p.totalEmis - p.remainingEmis}/{p.totalEmis} EMIs</strong> ({p.tenureMonths || p.totalEmis} Mo)</span>
-                        </div>
-                      </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-2 sm:pt-0 border-zinc-800">
-                        <div className="text-left sm:text-right">
-                          <span className="font-bold text-sm text-akr-gold block">{formatCurrency(p.outstandingAmount)}</span>
+                        <div className="text-left sm:text-right shrink-0 flex sm:flex-col items-baseline sm:items-end justify-between gap-2 pt-1 sm:pt-0">
+                          <span className="font-bold text-base sm:text-sm text-akr-gold block">{formatCurrency(p.outstandingAmount)}</span>
                           <div className="text-[10px] text-zinc-400">
                             EMI: <span className="text-white font-semibold">{formatCurrency(p.emiAmount)}/wk</span>
                           </div>
                         </div>
+                      </div>
 
-                        {/* Direct Mark Paid, Edit and Delete Buttons for this specific EMI plan */}
-                        <div className="flex items-center gap-1.5 pl-2 border-l border-zinc-800">
-                          {p.status === 'active' && p.outstandingAmount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setMarkPaidTarget({ consumerId: viewingConsumer.id, planId: p.id })}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
-                              title="Mark payment as done for this plan"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Mark Paid</span>
-                            </button>
-                          )}
+                      {/* Clean non-wrapping Action Bar for Desktop & Mobile */}
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2.5 border-t border-zinc-800/80">
+                        {p.status === 'active' && p.outstandingAmount > 0 && (
                           <button
                             type="button"
-                            onClick={() => openEditDues(p, viewingConsumer)}
-                            className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-akr-gold font-semibold text-xs flex items-center gap-1 transition-all active:scale-95"
-                            title="Edit this EMI plan"
+                            onClick={() => setMarkPaidTarget({ consumerId: viewingConsumer.id, planId: p.id })}
+                            className="whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                            title="Mark payment as done for this plan"
                           >
-                            <Edit className="w-3.5 h-3.5" />
-                            <span>Edit</span>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Mark Paid</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setPlanToDelete({ plan: p, consumer: viewingConsumer })}
-                            className="p-1.5 rounded-lg bg-zinc-800/80 hover:bg-red-950/60 text-zinc-400 hover:text-red-400 transition-colors"
-                            title="Delete this EMI plan"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditDues(p, viewingConsumer)}
+                          className="whitespace-nowrap px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-akr-gold border border-zinc-700 font-semibold text-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                          title="Edit this EMI plan"
+                        >
+                          <Edit className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPlanToDelete({ plan: p, consumer: viewingConsumer })}
+                          className="whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-red-950/60 border border-zinc-700/80 hover:border-red-800/60 text-zinc-400 hover:text-red-400 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Delete this EMI plan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="sm:hidden">Delete</span>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -2532,6 +2536,7 @@ export const ConsumerManagementScreen: React.FC = () => {
         isOpen={!!quickLimitConsumer}
         onClose={() => setQuickLimitConsumer(null)}
         title={quickLimitConsumer ? `Upgrade Credit Limit for ${quickLimitConsumer.name}` : 'Upgrade Credit Limit'}
+        zIndexClass="z-[120]"
       >
         {quickLimitConsumer && (
           <div className="space-y-4 text-left">

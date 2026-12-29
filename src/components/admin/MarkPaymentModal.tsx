@@ -234,6 +234,7 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
         onClose={onClose}
         title="Mark Payment as Paid (Separate / Offline Settlement)"
         maxWidth="lg"
+        zIndexClass="z-[120]"
       >
         <form onSubmit={handleRequestConfirm} className="space-y-4 text-left text-xs">
           {formError && (
@@ -562,6 +563,7 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
           onClose={() => !isSubmitting && setIsConfirmOpen(false)}
           title="Confirm Mark Payment as Paid"
           maxWidth="sm"
+          zIndexClass="z-[130]"
         >
           <div className="space-y-4 text-left text-xs">
             <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/50 flex items-start gap-2.5">
