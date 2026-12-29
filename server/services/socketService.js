@@ -112,21 +112,28 @@ function emitPaymentRecorded(payment) {
   io.to('admin_channel').emit('ADMIN_PAYMENT_RECEIVED', payload);
 }
 
-// Broadcaster: When a notification is generated
+// Broadcaster: When a notification is generated (In-App Socket.IO + External Expo Push)
 function emitNotification(consumerId, notif) {
-  if (!io) return;
-  const payload = {
-    id: notif.id,
-    consumerId,
-    title: notif.title,
-    message: notif.message,
-    timestamp: new Date().toISOString(),
-  };
+  if (io) {
+    const payload = {
+      id: notif.id,
+      consumerId,
+      title: notif.title,
+      message: notif.message,
+      timestamp: new Date().toISOString(),
+    };
 
-  if (consumerId) {
-    io.to(`consumer:${consumerId}`).emit('NOTIFICATION_NEW', payload);
+    if (consumerId) {
+      io.to(`consumer:${consumerId}`).emit('NOTIFICATION_NEW', payload);
+    }
+    io.to('admin_channel').emit('ADMIN_NOTIFICATION_NEW', payload);
   }
-  io.to('admin_channel').emit('ADMIN_NOTIFICATION_NEW', payload);
+
+  // Lazy-require avoids circular dependency with pushService/Consumer model
+  try {
+    const { sendPushForNotification } = require('./pushService');
+    sendPushForNotification(consumerId, notif).catch(() => {});
+  } catch {}
 }
 
 module.exports = {

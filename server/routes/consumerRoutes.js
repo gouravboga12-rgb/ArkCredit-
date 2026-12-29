@@ -1292,6 +1292,45 @@ router.delete('/notifications/clear-all', async (req, res) => {
   }
 });
 
+// Register / Unregister Expo Push Notification Token
+router.post('/push-token', async (req, res) => {
+  try {
+    const consumerId = getConsumerId(req);
+    if (!consumerId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { expoPushToken } = req.body || {};
+    if (!expoPushToken || typeof expoPushToken !== 'string') {
+      return res.status(400).json({ error: 'Valid expoPushToken is required' });
+    }
+
+    await Consumer.updateOne(
+      { id: consumerId },
+      { $addToSet: { expoPushTokens: expoPushToken.trim() } }
+    );
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/push-token', async (req, res) => {
+  try {
+    const consumerId = getConsumerId(req);
+    if (!consumerId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { expoPushToken } = req.body || {};
+    if (expoPushToken) {
+      await Consumer.updateOne(
+        { id: consumerId },
+        { $pull: { expoPushTokens: expoPushToken.trim() } }
+      );
+    }
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // Delete individual notification by ID
 router.delete('/notifications/:id', async (req, res) => {
   try {

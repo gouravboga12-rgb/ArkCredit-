@@ -1,0 +1,68 @@
+{
+  "expo": {
+    "name": "AKR Credit Capital",
+    "slug": "akr-credit-capital",
+    "version": "1.0.0",
+    "scheme": "akrcredit",
+    "orientation": "portrait",
+    "icon": "./assets/akr_logo.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B0B0C",
+    "splash": {
+      "image": "./assets/akr_logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B0B0C"
+    },
+    "ios": {
+      "bundleIdentifier": "com.akrcredit.app",
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "com.akrcredit.app",
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0B0C",
+        "foregroundImage": "./assets/akr_logo.png"
+      },
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "INTERNET",
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "runtimeVersion": "1.0.0",
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "url": "http://98.130.105.188/api/updates/manifest"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-web-browser",
+      "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "color": "#D4AF37",
+          "defaultChannel": "emi-reminders"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow AKR Credit Capital to upload KYC documents and your profile photo.",
+          "cameraPermission": "Allow AKR Credit Capital to capture your profile photo or PAN card."
+        }
+      ]
+    ],
+    "extra": {
+      "apiBaseUrl": "http://98.130.105.188/api",
+      "wsUrl": "http://98.130.105.188",
+      "razorpayKeyId": "rzp_test_Tut4fI6v9dhbjs",
+      "googleClientId": "232128680969-40svrvaucn77qbq49oif07iqhvb2ru3e.apps.googleusercontent.com"
+    }
+  }
+}

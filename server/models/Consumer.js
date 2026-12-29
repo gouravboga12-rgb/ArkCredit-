@@ -17,6 +17,7 @@ const ConsumerSchema = new mongoose.Schema({
   itvLimitPercent: { type: Number, default: 100, min: 1, max: 100 },
   cardStatus: { type: String, default: 'not_applied' },
   cardNumber: { type: String, default: '' },
+  expoPushTokens: { type: [String], default: [] },
   notificationPreferences: {
     pushEnabled: { type: Boolean, default: true },
     smsEnabled: { type: Boolean, default: true },

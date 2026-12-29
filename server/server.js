@@ -8,6 +8,8 @@ const { initSocket } = require('./services/socketService');
 const consumerRoutes = require('./routes/consumerRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
+const updateRoutes = require('./routes/updateRoutes');
+const { startReminderScheduler } = require('./services/reminderScheduler');
 
 const app = express();
 const server = http.createServer(app);
@@ -28,6 +30,7 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use('/api/consumer', consumerRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/upload', uploadRoutes);
+app.use('/api/updates', updateRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -43,4 +46,5 @@ app.get('/api/health', (req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Server listening on http://127.0.0.1:${PORT}`);
+  startReminderScheduler();
 });
