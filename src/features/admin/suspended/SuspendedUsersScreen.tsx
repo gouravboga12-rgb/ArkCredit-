@@ -70,21 +70,29 @@ export const SuspendedUsersScreen: React.FC = () => {
     else setLoading(true);
     setError(null);
     try {
-      const [suspendedList, consumerList] = await Promise.all([
+      const [suspendedRes, consumersRes, cardReqsRes] = await Promise.allSettled([
         adminApi.getSuspendedUsers(),
         adminApi.getConsumers(),
+        adminApi.getCardRequests(),
       ]);
-      setUsers(Array.isArray(suspendedList) ? suspendedList : []);
-      if (Array.isArray(consumerList)) {
-        setConsumers(consumerList);
-        useStore.setState({ consumers: consumerList });
+
+      if (suspendedRes.status !== 'fulfilled') {
+        throw suspendedRes.reason;
       }
-      // Keep cardRequests in sync for layout badges too
-      adminApi.getCardRequests().then((reqs) => {
-        if (Array.isArray(reqs)) {
-          useStore.setState({ cardRequests: reqs });
-        }
-      }).catch(() => {});
+
+      setUsers(Array.isArray(suspendedRes.value) ? suspendedRes.value : []);
+
+      const nextStorePatch: { consumers?: Consumer[]; cardRequests?: any[] } = {};
+      if (consumersRes.status === 'fulfilled' && Array.isArray(consumersRes.value)) {
+        setConsumers(consumersRes.value);
+        nextStorePatch.consumers = consumersRes.value;
+      }
+      if (cardReqsRes.status === 'fulfilled' && Array.isArray(cardReqsRes.value)) {
+        nextStorePatch.cardRequests = cardReqsRes.value;
+      }
+      if (Object.keys(nextStorePatch).length > 0) {
+        useStore.setState(nextStorePatch);
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to load suspended users.');
     } finally {

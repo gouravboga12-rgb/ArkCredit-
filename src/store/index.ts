@@ -1185,7 +1185,31 @@ export const useStore = create<StoreState>()(
         }
         return state;
       },
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => ({
+        getItem: (name: string) => {
+          try {
+            return typeof window !== 'undefined' ? window.localStorage.getItem(name) : null;
+          } catch {
+            return null;
+          }
+        },
+        setItem: (name: string, value: string) => {
+          if (typeof window === 'undefined') return;
+          try {
+            window.localStorage.setItem(name, value);
+          } catch (err) {
+            console.warn('[Store] localStorage quota exceeded, clearing stale store cache:', err);
+            try {
+              window.localStorage.removeItem(name);
+            } catch {}
+          }
+        },
+        removeItem: (name: string) => {
+          try {
+            if (typeof window !== 'undefined') window.localStorage.removeItem(name);
+          } catch {}
+        },
+      })),
       onRehydrateStorage: () => (state) => {
         if (typeof window === 'undefined') return;
         // Restore isolated consumer session if store's consumerSession was cleared by an admin tab write
@@ -1280,25 +1304,38 @@ export const useStore = create<StoreState>()(
             ) {
               const updatedSession = { ...cSession, consumer: live };
               useStore.setState({ consumerSession: updatedSession });
-              localStorage.setItem('akr_consumer_session', JSON.stringify(updatedSession));
+              try {
+                localStorage.setItem('akr_consumer_session', JSON.stringify(updatedSession));
+              } catch {}
             }
           }
         }
       },
-      partialize: (state) => ({
-        consumers: state.consumers,
-        adminUsers: state.adminUsers,
-        planTypes: state.planTypes,
-        duesPlans: state.duesPlans,
-        payments: state.payments,
-        cardTypes: state.cardTypes,
-        cardRequests: state.cardRequests,
-        notifications: state.notifications,
-        activityLogs: state.activityLogs,
-        consumerSession: state.consumerSession,
-        adminSession: state.adminSession,
-        simulateNetworkError: state.simulateNetworkError,
-      }),
+      partialize: (state) => {
+        const isMocksEnabled = (import.meta as any).env?.VITE_ENABLE_MOCKS === 'true';
+        if (!isMocksEnabled) {
+          // In live AWS backend mode, keep collections in-memory only to avoid 5MB localStorage QuotaExceededError
+          return {
+            consumerSession: state.consumerSession,
+            adminSession: state.adminSession,
+            simulateNetworkError: state.simulateNetworkError,
+          } as any;
+        }
+        return {
+          consumers: state.consumers,
+          adminUsers: state.adminUsers,
+          planTypes: state.planTypes,
+          duesPlans: state.duesPlans,
+          payments: state.payments,
+          cardTypes: state.cardTypes,
+          cardRequests: state.cardRequests,
+          notifications: state.notifications,
+          activityLogs: state.activityLogs,
+          consumerSession: state.consumerSession,
+          adminSession: state.adminSession,
+          simulateNetworkError: state.simulateNetworkError,
+        };
+      },
     }
   )
 );
