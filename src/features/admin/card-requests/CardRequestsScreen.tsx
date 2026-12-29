@@ -37,7 +37,7 @@ import {
 import { adminApi } from '../../../core/api';
 import { CardRequest, CardRequestStatus, Consumer, DuesPlan } from '../../../core/types';
 import { formatCurrency, formatDateTimeIST, formatDateOnlyIST } from '../../../core/formatters';
-import { calculateItvSummary, calculateUsableItvLimit, normalizeItvPercent } from '../../../core/domain';
+import { calculateLtvSummary, calculateUsableLtvLimit, normalizeLtvPercent } from '../../../core/domain';
 import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
 import { useStore } from '../../../store';
 import { Modal, StatusBadge, GoldButton, Skeleton } from '../../../components/ui';
@@ -70,21 +70,21 @@ export const CardRequestsScreen: React.FC = () => {
 
   // Approval / Suspend / Reactivate / Edit Limit Forms
   const [creditLimit, setCreditLimit] = useState<number>(50000);
-  const [approveItvPercent, setApproveItvPercent] = useState<number>(50);
+  const [approveLtvPercent, setApproveLtvPercent] = useState<number>(50);
   const [adminRemarks, setAdminRemarks] = useState<string>('');
   const [suspendReason, setSuspendReason] = useState<string>('');
   const [reactivateLimit, setReactivateLimit] = useState<number>(50000);
-  const [reactivateItvPercent, setReactivateItvPercent] = useState<number>(50);
+  const [reactivateLtvPercent, setReactivateLtvPercent] = useState<number>(50);
   const [reactivateRemarks, setReactivateRemarks] = useState<string>('');
   const [editLimitValue, setEditLimitValue] = useState<number>(50000);
-  const [editItvPercent, setEditItvPercent] = useState<number>(100);
+  const [editLtvPercent, setEditLtvPercent] = useState<number>(100);
   const [editLimitRemarks, setEditLimitRemarks] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
 
   const openApproveModal = (r: CardRequest, initialLimit = 50000, initialRemarks?: string) => {
     setApprovingRequest(r);
     setCreditLimit(initialLimit);
-    setApproveItvPercent(normalizeItvPercent(r.itvLimitPercent, 50));
+    setApproveLtvPercent(normalizeLtvPercent(r.ltvLimitPercent ?? r.itvLimitPercent, 50));
     setAdminRemarks(initialRemarks || `Approved for ${r.cardTypeName}. KYC verified.`);
   };
 
@@ -97,7 +97,9 @@ export const CardRequestsScreen: React.FC = () => {
     );
     setEditingLimitRequest(r);
     setEditLimitValue(r.creditLimitApproved || matched?.creditLimit || 50000);
-    setEditItvPercent(normalizeItvPercent(r.itvLimitPercent ?? matched?.itvLimitPercent, 100));
+    setEditLtvPercent(
+      normalizeLtvPercent(r.ltvLimitPercent ?? r.itvLimitPercent ?? matched?.ltvLimitPercent ?? matched?.itvLimitPercent, 100)
+    );
     setEditLimitRemarks('');
   };
 
@@ -110,7 +112,9 @@ export const CardRequestsScreen: React.FC = () => {
     );
     setReactivatingRequest(r);
     setReactivateLimit(r.creditLimitApproved || matched?.creditLimit || 50000);
-    setReactivateItvPercent(normalizeItvPercent(r.itvLimitPercent ?? matched?.itvLimitPercent, 50));
+    setReactivateLtvPercent(
+      normalizeLtvPercent(r.ltvLimitPercent ?? r.itvLimitPercent ?? matched?.ltvLimitPercent ?? matched?.itvLimitPercent, 50)
+    );
     setReactivateRemarks('Privilege Card reactivated. Credit line restored.');
   };
 
@@ -268,28 +272,28 @@ export const CardRequestsScreen: React.FC = () => {
   const handleApprove = async () => {
     if (!approvingRequest) return;
     const finalLimit = creditLimit || 50000;
-    const finalItv = normalizeItvPercent(approveItvPercent, 50);
-    const usableCap = calculateUsableItvLimit(finalLimit, finalItv);
+    const finalLtv = normalizeLtvPercent(approveLtvPercent, 50);
+    const usableCap = calculateUsableLtvLimit(finalLimit, finalLtv);
     try {
       setIsProcessing(true);
       await adminApi.updateCardRequestStatus(approvingRequest.id, {
         status: 'approved',
         remarks: adminRemarks.trim() || 'KYC verified and approved. Card issuance initiated.',
         creditLimit: finalLimit,
-        itvLimitPercent: finalItv,
+        ltvLimitPercent: finalLtv,
       });
 
       broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
         consumerId: approvingRequest.consumerId,
         mobile: approvingRequest.phone,
         creditLimit: finalLimit,
-        itvLimitPercent: finalItv,
+        ltvLimitPercent: finalLtv,
         cardApproved: true,
         cardStatus: 'approved',
       });
 
       showToast(
-        `Card Approved! Limit: ₹${finalLimit.toLocaleString('en-IN')} • ITV: ${finalItv}% (Max Usable: ₹${usableCap.toLocaleString('en-IN')})`
+        `Card Approved! Limit: ₹${finalLimit.toLocaleString('en-IN')} • LTV: ${finalLtv}% (Max Usable: ₹${usableCap.toLocaleString('en-IN')})`
       );
       setApprovingRequest(null);
       setAdminRemarks('');
@@ -333,25 +337,25 @@ export const CardRequestsScreen: React.FC = () => {
     try {
       setIsProcessing(true);
       const targetLimit = reactivateLimit || reactivatingRequest.creditLimitApproved || 50000;
-      const targetItv = normalizeItvPercent(reactivateItvPercent, 50);
+      const targetLtv = normalizeLtvPercent(reactivateLtvPercent, 50);
       await adminApi.updateCardRequestStatus(reactivatingRequest.id, {
         status: 'approved',
         remarks: reactivateRemarks.trim() || 'Privilege Card reactivated. Credit line restored.',
         creditLimit: targetLimit,
-        itvLimitPercent: targetItv,
+        ltvLimitPercent: targetLtv,
       });
 
       broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
         consumerId: reactivatingRequest.consumerId,
         mobile: reactivatingRequest.phone,
         creditLimit: targetLimit,
-        itvLimitPercent: targetItv,
+        ltvLimitPercent: targetLtv,
         cardApproved: true,
         cardStatus: 'approved',
       });
 
       showToast(
-        `Card REACTIVATED for ${reactivatingRequest.fullName} — ₹${targetLimit.toLocaleString('en-IN')} (${targetItv}% ITV)`
+        `Card REACTIVATED for ${reactivatingRequest.fullName} — ₹${targetLimit.toLocaleString('en-IN')} (${targetLtv}% LTV)`
       );
       setReactivatingRequest(null);
       setReactivateRemarks('');
@@ -381,12 +385,12 @@ export const CardRequestsScreen: React.FC = () => {
       ? consumerActivePlans.reduce((sum, p) => sum + (p.outstandingAmount || 0), 0)
       : (targetConsumer?.totalOutstanding ?? editingLimitRequest.consumerOutstanding ?? 0);
 
-    const normalizedItv = normalizeItvPercent(editItvPercent, 100);
-    const newUsableLimit = calculateUsableItvLimit(editLimitValue, normalizedItv);
+    const normalizedLtv = normalizeLtvPercent(editLtvPercent, 100);
+    const newUsableLimit = calculateUsableLtvLimit(editLimitValue, normalizedLtv);
 
     if (totalOutstanding > 0 && newUsableLimit < totalOutstanding) {
       alert(
-        `Cannot reduce usable ITV limit to ₹${newUsableLimit.toLocaleString('en-IN')} (${normalizedItv}% of ₹${editLimitValue.toLocaleString('en-IN')})! The customer currently has ₹${totalOutstanding.toLocaleString('en-IN')} in active utilized EMI debt (${consumerActivePlans.length || 1} plan(s)) that still must be paid.`
+        `Cannot reduce usable LTV limit to ₹${newUsableLimit.toLocaleString('en-IN')} (${normalizedLtv}% of ₹${editLimitValue.toLocaleString('en-IN')})! The customer currently has ₹${totalOutstanding.toLocaleString('en-IN')} in active utilized EMI debt (${consumerActivePlans.length || 1} plan(s)) that still must be paid.`
       );
       return;
     }
@@ -395,34 +399,34 @@ export const CardRequestsScreen: React.FC = () => {
       setIsProcessing(true);
       await adminApi.updateCardRequestCreditLimit(editingLimitRequest.id, {
         creditLimit: editLimitValue,
-        itvLimitPercent: normalizedItv,
+        ltvLimitPercent: normalizedLtv,
         remarks:
           editLimitRemarks.trim() ||
-          `Card limit updated to ₹${editLimitValue.toLocaleString('en-IN')} with ${normalizedItv}% ITV Limit (Max usable: ₹${newUsableLimit.toLocaleString('en-IN')})`,
+          `Card limit updated to ₹${editLimitValue.toLocaleString('en-IN')} with ${normalizedLtv}% LTV Limit (Max usable: ₹${newUsableLimit.toLocaleString('en-IN')})`,
       });
 
       setRequests((prev) =>
         prev.map((item) =>
           item.id === editingLimitRequest.id
-            ? { ...item, creditLimitApproved: editLimitValue, itvLimitPercent: normalizedItv }
+            ? { ...item, creditLimitApproved: editLimitValue, ltvLimitPercent: normalizedLtv, itvLimitPercent: normalizedLtv }
             : item
         )
       );
 
       window.dispatchEvent(
         new CustomEvent('akr_limit_updated', {
-          detail: { requestId: editingLimitRequest.id, creditLimit: editLimitValue, itvLimitPercent: normalizedItv },
+          detail: { requestId: editingLimitRequest.id, creditLimit: editLimitValue, ltvLimitPercent: normalizedLtv },
         })
       );
       broadcastLocalRealtimeEvent('CONSUMER_UPDATED', {
         consumerId,
         mobile: editingLimitRequest.phone,
         creditLimit: editLimitValue,
-        itvLimitPercent: normalizedItv,
+        ltvLimitPercent: normalizedLtv,
       });
 
       showToast(
-        `Updated ${editingLimitRequest.fullName}: Limit ₹${editLimitValue.toLocaleString('en-IN')} • ITV ${normalizedItv}% (Usable: ₹${newUsableLimit.toLocaleString('en-IN')})`
+        `Updated ${editingLimitRequest.fullName}: Limit ₹${editLimitValue.toLocaleString('en-IN')} • LTV ${normalizedLtv}% (Usable: ₹${newUsableLimit.toLocaleString('en-IN')})`
       );
       setEditingLimitRequest(null);
       setEditLimitRemarks('');
@@ -940,13 +944,13 @@ export const CardRequestsScreen: React.FC = () => {
                                     type="button"
                                     onClick={() => openEditLimitModal(r)}
                                     className="text-[10px] text-akr-gold hover:text-amber-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
-                                    title="Edit Card Limit & ITV %"
+                                    title="Edit Card Limit & LTV %"
                                   >
                                     (Edit)
                                   </button>
                                 </div>
                                 <span className="block text-[10px] text-sky-300 font-mono">
-                                  ITV: {normalizeItvPercent(r.itvLimitPercent, 100)}% ({formatCurrency(calculateUsableItvLimit(r.creditLimitApproved, r.itvLimitPercent ?? 100))})
+                                  LTV: {normalizeLtvPercent(r.ltvLimitPercent ?? r.itvLimitPercent, 100)}% ({formatCurrency(calculateUsableLtvLimit(r.creditLimitApproved, r.ltvLimitPercent ?? r.itvLimitPercent ?? 100))})
                                 </span>
                               </div>
                             ) : null}
@@ -967,13 +971,13 @@ export const CardRequestsScreen: React.FC = () => {
                                   type="button"
                                   onClick={() => openEditLimitModal(r)}
                                   className="text-[10px] text-akr-gold hover:text-amber-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
-                                  title="Edit Card Limit & ITV %"
+                                  title="Edit Card Limit & LTV %"
                                 >
                                   (Edit)
                                 </button>
                               </div>
                               <span className="block text-[10px] text-sky-300 font-mono">
-                                ITV: {normalizeItvPercent(r.itvLimitPercent, 100)}% ({formatCurrency(calculateUsableItvLimit(r.creditLimitApproved || 50000, r.itvLimitPercent ?? 100))})
+                                LTV: {normalizeLtvPercent(r.ltvLimitPercent ?? r.itvLimitPercent, 100)}% ({formatCurrency(calculateUsableLtvLimit(r.creditLimitApproved || 50000, r.ltvLimitPercent ?? r.itvLimitPercent ?? 100))})
                               </span>
                             </div>
                             <span className="block text-[10px] text-zinc-500 mt-0.5 font-mono">
@@ -1017,7 +1021,7 @@ export const CardRequestsScreen: React.FC = () => {
                               type="button"
                               onClick={() => openEditLimitModal(r)}
                               className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold hover:text-amber-300 text-xs font-semibold transition-all flex items-center gap-1 shadow-sm cursor-pointer"
-                              title="Edit Card Limit & ITV Limit %"
+                              title="Edit Card Limit & LTV Limit %"
                             >
                               <Sliders className="w-3.5 h-3.5 text-akr-gold" />
                               <span>Edit Limit</span>
@@ -1229,7 +1233,7 @@ export const CardRequestsScreen: React.FC = () => {
                         type="button"
                         onClick={() => openEditLimitModal(r)}
                         className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-akr-gold/40 text-akr-gold text-xs font-semibold flex items-center gap-1 shadow-sm"
-                        title="Edit Card Limit & ITV %"
+                        title="Edit Card Limit & LTV %"
                       >
                         <Sliders className="w-3.5 h-3.5 text-akr-gold" />
                         <span>Limit</span>
@@ -1468,10 +1472,10 @@ export const CardRequestsScreen: React.FC = () => {
                 <p className="text-zinc-300 italic">{viewingRequest.adminRemarks}</p>
                 {viewingRequest.creditLimitApproved && (
                   <p className="text-akr-gold font-bold mt-1">
-                    Approved Card Limit: {formatCurrency(viewingRequest.creditLimitApproved)} • ITV Limit:{' '}
-                    {normalizeItvPercent(viewingRequest.itvLimitPercent, 100)}% (Max Usable:{' '}
+                    Approved Card Limit: {formatCurrency(viewingRequest.creditLimitApproved)} • LTV Limit:{' '}
+                    {normalizeLtvPercent(viewingRequest.ltvLimitPercent ?? viewingRequest.itvLimitPercent, 100)}% (Max Usable:{' '}
                     {formatCurrency(
-                      calculateUsableItvLimit(viewingRequest.creditLimitApproved, viewingRequest.itvLimitPercent ?? 100)
+                      calculateUsableLtvLimit(viewingRequest.creditLimitApproved, viewingRequest.ltvLimitPercent ?? viewingRequest.itvLimitPercent ?? 100)
                     )}
                     )
                   </p>
@@ -1566,10 +1570,10 @@ export const CardRequestsScreen: React.FC = () => {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-bold text-zinc-400 uppercase">
-                  ITV Limit (% Purchase Cap) *
+                  LTV Limit (% Purchase Cap) *
                 </label>
                 <span className="text-[10px] text-sky-400 font-bold">
-                  Usable: {formatCurrency(calculateUsableItvLimit(creditLimit, approveItvPercent))}
+                  Usable: {formatCurrency(calculateUsableLtvLimit(creditLimit, approveLtvPercent))}
                 </span>
               </div>
 
@@ -1578,9 +1582,9 @@ export const CardRequestsScreen: React.FC = () => {
                   <button
                     key={pct}
                     type="button"
-                    onClick={() => setApproveItvPercent(pct)}
+                    onClick={() => setApproveLtvPercent(pct)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                      approveItvPercent === pct
+                      approveLtvPercent === pct
                         ? 'bg-sky-400 text-black shadow-sm'
                         : 'bg-[#18181B] border border-zinc-700 text-zinc-300 hover:border-sky-400'
                     }`}
@@ -1595,17 +1599,17 @@ export const CardRequestsScreen: React.FC = () => {
                   type="number"
                   min={1}
                   max={100}
-                  value={approveItvPercent}
-                  onChange={(e) => setApproveItvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                  value={approveLtvPercent}
+                  onChange={(e) => setApproveLtvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
                   className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-3 pr-8 py-2.5 text-xs outline-none focus:border-sky-400 font-mono font-bold"
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-xs">%</span>
               </div>
 
               <div className="mt-2 p-2.5 rounded-xl bg-sky-950/30 border border-sky-500/30 text-[11px] text-sky-200 flex items-center justify-between">
-                <span>Customer Purchase Cap ({approveItvPercent}% of Card Limit):</span>
+                <span>Customer Purchase Cap ({approveLtvPercent}% of Card Limit):</span>
                 <strong className="font-mono text-sky-300 text-xs">
-                  {formatCurrency(calculateUsableItvLimit(creditLimit, approveItvPercent))}
+                  {formatCurrency(calculateUsableLtvLimit(creditLimit, approveLtvPercent))}
                 </strong>
               </div>
             </div>
@@ -1790,10 +1794,10 @@ export const CardRequestsScreen: React.FC = () => {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-bold text-zinc-400 uppercase">
-                  ITV Limit (% Purchase Cap)
+                  LTV Limit (% Purchase Cap)
                 </label>
                 <span className="text-[10px] text-sky-400 font-bold">
-                  Usable: {formatCurrency(calculateUsableItvLimit(reactivateLimit, reactivateItvPercent))}
+                  Usable: {formatCurrency(calculateUsableLtvLimit(reactivateLimit, reactivateLtvPercent))}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5 mb-2">
@@ -1801,9 +1805,9 @@ export const CardRequestsScreen: React.FC = () => {
                   <button
                     key={pct}
                     type="button"
-                    onClick={() => setReactivateItvPercent(pct)}
+                    onClick={() => setReactivateLtvPercent(pct)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                      reactivateItvPercent === pct
+                      reactivateLtvPercent === pct
                         ? 'bg-sky-400 text-black shadow-sm'
                         : 'bg-[#18181B] border border-zinc-700 text-zinc-300 hover:border-sky-400'
                     }`}
@@ -1817,8 +1821,8 @@ export const CardRequestsScreen: React.FC = () => {
                   type="number"
                   min={1}
                   max={100}
-                  value={reactivateItvPercent}
-                  onChange={(e) => setReactivateItvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                  value={reactivateLtvPercent}
+                  onChange={(e) => setReactivateLtvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
                   className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-3 pr-8 py-2.5 text-xs outline-none focus:border-sky-400 font-mono font-bold"
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-xs">%</span>
@@ -1884,19 +1888,19 @@ export const CardRequestsScreen: React.FC = () => {
           : (targetConsumer?.activePlansCount ?? editingLimitRequest.activePlansCount ?? 0);
 
         const currentLimit = editingLimitRequest.creditLimitApproved || targetConsumer?.creditLimit || 50000;
-        const currentItvPercent = normalizeItvPercent(
-          editingLimitRequest.itvLimitPercent ?? targetConsumer?.itvLimitPercent,
+        const currentLtvPercent = normalizeLtvPercent(
+          editingLimitRequest.ltvLimitPercent ?? editingLimitRequest.itvLimitPercent ?? targetConsumer?.ltvLimitPercent ?? targetConsumer?.itvLimitPercent,
           100
         );
-        const normalizedEditItv = normalizeItvPercent(editItvPercent, currentItvPercent);
-        const currentUsableLimit = calculateUsableItvLimit(currentLimit, currentItvPercent);
-        const newUsableLimit = calculateUsableItvLimit(editLimitValue, normalizedEditItv);
+        const normalizedEditLtv = normalizeLtvPercent(editLtvPercent, currentLtvPercent);
+        const currentUsableLimit = calculateUsableLtvLimit(currentLimit, currentLtvPercent);
+        const newUsableLimit = calculateUsableLtvLimit(editLimitValue, normalizedEditLtv);
 
         const delta = editLimitValue - currentLimit;
         const usableDelta = newUsableLimit - currentUsableLimit;
         const isReducing = usableDelta < 0;
         const isBelowOutstanding = totalOutstanding > 0 && newUsableLimit < totalOutstanding;
-        const minAllowedLimit = totalOutstanding > 0 ? Math.ceil((totalOutstanding * 100) / normalizedEditItv) : 0;
+        const minAllowedLimit = totalOutstanding > 0 ? Math.ceil((totalOutstanding * 100) / normalizedEditLtv) : 0;
         const maxReducibleAmount = Math.max(0, currentUsableLimit - totalOutstanding);
         const remainingCapacityAfterReduction = Math.max(0, newUsableLimit - totalOutstanding);
 
@@ -1904,7 +1908,7 @@ export const CardRequestsScreen: React.FC = () => {
           <Modal
             isOpen={!!editingLimitRequest}
             onClose={() => setEditingLimitRequest(null)}
-            title={`Edit Card Limit & ITV %: ${editingLimitRequest.fullName}`}
+            title={`Edit Card Limit & LTV %: ${editingLimitRequest.fullName}`}
             maxWidth="md"
           >
             <div className="space-y-4 text-left text-xs">
@@ -1924,9 +1928,9 @@ export const CardRequestsScreen: React.FC = () => {
                   <strong className="text-white font-mono">
                     ₹{currentLimit.toLocaleString('en-IN')}
                   </strong>{' '}
-                  • ITV:{' '}
+                  • LTV:{' '}
                   <strong className="text-sky-300 font-mono">
-                    {currentItvPercent}% (₹{currentUsableLimit.toLocaleString('en-IN')})
+                    {currentLtvPercent}% (₹{currentUsableLimit.toLocaleString('en-IN')})
                   </strong>
                 </p>
               </div>
@@ -1936,7 +1940,7 @@ export const CardRequestsScreen: React.FC = () => {
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-zinc-400 font-semibold uppercase tracking-wider flex items-center gap-1.5">
                     <CreditCard className="w-3.5 h-3.5 text-akr-gold" />
-                    <span>ITV Usable Cap & Active Debt to be Paid</span>
+                    <span>LTV Usable Cap & Active Debt to be Paid</span>
                   </span>
                   {totalOutstanding > 0 ? (
                     <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
@@ -1952,13 +1956,13 @@ export const CardRequestsScreen: React.FC = () => {
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="p-2 rounded-lg bg-zinc-900 border border-sky-500/30">
                     <span className="text-[10px] text-sky-400 uppercase block font-semibold">
-                      New ITV Cap
+                      New LTV Cap
                     </span>
                     <span className="font-mono font-bold text-white text-xs block mt-0.5">
                       ₹{newUsableLimit.toLocaleString('en-IN')}
                     </span>
                     <span className="text-[9px] text-zinc-400 font-mono">
-                      ({normalizedEditItv}% of ₹{(editLimitValue / 1000).toFixed(0)}k)
+                      ({normalizedEditLtv}% of ₹{(editLimitValue / 1000).toFixed(0)}k)
                     </span>
                   </div>
 
@@ -1987,7 +1991,7 @@ export const CardRequestsScreen: React.FC = () => {
                 {totalOutstanding > 0 && (
                   <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-800/80">
                     <span className="text-zinc-400 font-medium">
-                      Min Card Limit at {normalizedEditItv}% ITV:
+                      Min Card Limit at {normalizedEditLtv}% LTV:
                     </span>
                     <span className="font-mono font-bold text-akr-gold">
                       ₹{minAllowedLimit.toLocaleString('en-IN')}
@@ -2002,14 +2006,14 @@ export const CardRequestsScreen: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0 animate-bounce" />
                     <span className="font-extrabold text-sm text-red-300">
-                      CANNOT REDUCE USABLE ITV CAP BELOW ACTIVE DEBT!
+                      CANNOT REDUCE USABLE LTV CAP BELOW ACTIVE DEBT!
                     </span>
                   </div>
                   <p className="text-xs text-red-200/90 leading-relaxed">
-                    New usable cap is <strong className="text-white font-mono">₹{newUsableLimit.toLocaleString('en-IN')}</strong> ({normalizedEditItv}% of ₹{editLimitValue.toLocaleString('en-IN')}), which is lower than customer's active EMI debt of <strong className="text-white font-mono font-bold">₹{totalOutstanding.toLocaleString('en-IN')}</strong>.
+                    New usable cap is <strong className="text-white font-mono">₹{newUsableLimit.toLocaleString('en-IN')}</strong> ({normalizedEditLtv}% of ₹{editLimitValue.toLocaleString('en-IN')}), which is lower than customer's active EMI debt of <strong className="text-white font-mono font-bold">₹{totalOutstanding.toLocaleString('en-IN')}</strong>.
                   </p>
                   <p className="text-[11px] text-red-300 font-semibold">
-                    Increase Card Limit to at least <strong className="text-white font-mono">₹{minAllowedLimit.toLocaleString('en-IN')}</strong> or raise the ITV %.
+                    Increase Card Limit to at least <strong className="text-white font-mono">₹{minAllowedLimit.toLocaleString('en-IN')}</strong> or raise the LTV %.
                   </p>
                   <div className="pt-1 flex items-center justify-between">
                     <span className="text-[10px] text-zinc-400">Quick Fix:</span>
@@ -2027,7 +2031,7 @@ export const CardRequestsScreen: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Info className="w-4 h-4 text-amber-400 flex-shrink-0" />
                     <span className="font-bold text-xs text-amber-300">
-                      USABLE ITV CAP REDUCTION (-₹{Math.abs(usableDelta).toLocaleString('en-IN')})
+                      USABLE LTV CAP REDUCTION (-₹{Math.abs(usableDelta).toLocaleString('en-IN')})
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
@@ -2041,34 +2045,34 @@ export const CardRequestsScreen: React.FC = () => {
                 <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-emerald-300 text-[11px] flex items-center gap-2">
                   <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
                   <span>
-                    Usable ITV cap increases by +₹{usableDelta.toLocaleString('en-IN')} to ₹{newUsableLimit.toLocaleString('en-IN')} ({normalizedEditItv}% of ₹{editLimitValue.toLocaleString('en-IN')}).
+                    Usable LTV cap increases by +₹{usableDelta.toLocaleString('en-IN')} to ₹{newUsableLimit.toLocaleString('en-IN')} ({normalizedEditLtv}% of ₹{editLimitValue.toLocaleString('en-IN')}).
                   </span>
                 </div>
               ) : null}
 
-              {/* Dynamic ITV Limit (%) Selector */}
+              {/* Dynamic LTV Limit (%) Selector */}
               <div className="p-3 rounded-xl bg-[#141418] border border-sky-500/30 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-sky-300 uppercase">
-                    ITV Limit (% Purchase Cap) *
+                    LTV Limit (% Purchase Cap) *
                   </label>
                   <span className="text-[11px] font-mono text-sky-400 font-bold">
-                    {normalizedEditItv}% = ₹{newUsableLimit.toLocaleString('en-IN')} Usable
+                    {normalizedEditLtv}% = ₹{newUsableLimit.toLocaleString('en-IN')} Usable
                   </span>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
                   {[25, 40, 50, 60, 75, 100].map((pct) => {
-                    const wouldUsable = calculateUsableItvLimit(editLimitValue, pct);
+                    const wouldUsable = calculateUsableLtvLimit(editLimitValue, pct);
                     const isBlocked = totalOutstanding > 0 && wouldUsable < totalOutstanding;
                     return (
                       <button
                         key={pct}
                         type="button"
-                        onClick={() => !isBlocked && setEditItvPercent(pct)}
+                        onClick={() => !isBlocked && setEditLtvPercent(pct)}
                         disabled={isBlocked}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold transition-all border ${
-                          normalizedEditItv === pct
+                          normalizedEditLtv === pct
                             ? 'bg-sky-400 text-black border-sky-400 shadow-sm'
                             : isBlocked
                               ? 'bg-zinc-900 text-zinc-600 border-zinc-800 cursor-not-allowed line-through opacity-50'
@@ -2086,8 +2090,8 @@ export const CardRequestsScreen: React.FC = () => {
                     type="number"
                     min={1}
                     max={100}
-                    value={editItvPercent}
-                    onChange={(e) => setEditItvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                    value={editLtvPercent}
+                    onChange={(e) => setEditLtvPercent(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
                     className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl pl-3 pr-8 py-2 text-xs outline-none focus:border-sky-400 font-mono font-bold"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-xs">%</span>
@@ -2159,7 +2163,7 @@ export const CardRequestsScreen: React.FC = () => {
                   {/* Decrements */}
                   {[25000, 10000, 5000].map((amt) => {
                     const wouldBe = editLimitValue - amt;
-                    const wouldUsable = calculateUsableItvLimit(wouldBe, normalizedEditItv);
+                    const wouldUsable = calculateUsableLtvLimit(wouldBe, normalizedEditLtv);
                     const isBlocked = wouldBe < 1000 || (totalOutstanding > 0 && wouldUsable < totalOutstanding);
                     return (
                       <button
@@ -2225,7 +2229,7 @@ export const CardRequestsScreen: React.FC = () => {
                 </span>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {[25000, 50000, 75000, 100000, 150000, 200000].map((preset) => {
-                    const presetUsable = calculateUsableItvLimit(preset, normalizedEditItv);
+                    const presetUsable = calculateUsableLtvLimit(preset, normalizedEditLtv);
                     const isBelow = totalOutstanding > 0 && presetUsable < totalOutstanding;
                     return (
                       <button

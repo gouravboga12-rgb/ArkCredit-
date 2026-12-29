@@ -17,6 +17,7 @@ import {
 import { consumerApi } from '../../core/api';
 import { Payment, DuesPlan } from '../../core/types';
 import { formatCurrency, formatDisplayDate, formatMonthHeader } from '../../core/formatters';
+import { calculatePlanOverdue } from '../../core/domain';
 import { PageHeader, ListRow, BottomNav, Skeleton, EmptyState, StatusBadge, BottomSheet } from '../../components/ui';
 
 export const PaymentHistoryScreen: React.FC = () => {
@@ -523,6 +524,8 @@ export const PaymentHistoryScreen: React.FC = () => {
                   const baseDateStr = plan.firstEmiDate || plan.startDate || (plan.createdAt ? plan.createdAt.split('T')[0] : '2026-11-02');
                   const base = new Date(baseDateStr);
                   const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
+                  const planOverdueInfo = calculatePlanOverdue(plan);
+                  const delayedThroughIdx = paidEmis + (planOverdueInfo.isOverdue ? planOverdueInfo.missedWeeks : 0);
 
                   // Find matching payments for this plan
                   const planPayments = payments
@@ -537,12 +540,19 @@ export const PaymentHistoryScreen: React.FC = () => {
                     instDate.setDate(validBase.getDate() + (7 * i));
                     const dateStr = instDate.toISOString().split('T')[0];
                     const matchedPay = isPaid ? planPayments[i] : null;
+                    const isDelayed = !isPaid && planOverdueInfo.isOverdue && instNum <= delayedThroughIdx;
+                    const attachLateFee =
+                      isDelayed && instNum === paidEmis + 1 && planOverdueInfo.lateFee > 0
+                        ? planOverdueInfo.lateFee
+                        : 0;
 
                     return {
                       installmentNumber: instNum,
                       dueDate: dateStr,
                       amount: plan.emiAmount,
                       isPaid,
+                      isDelayed,
+                      lateFee: attachLateFee,
                       payment: matchedPay,
                     };
                   });
@@ -607,7 +617,11 @@ export const PaymentHistoryScreen: React.FC = () => {
                             <div
                               key={inst.installmentNumber}
                               className={`p-3 flex items-center justify-between text-xs transition-colors ${
-                                inst.isPaid ? 'bg-emerald-950/20' : 'bg-transparent'
+                                inst.isPaid
+                                  ? 'bg-emerald-950/20'
+                                  : inst.isDelayed
+                                  ? 'bg-red-950/25'
+                                  : 'bg-transparent'
                               }`}
                             >
                               <div className="flex items-center gap-2.5">
@@ -615,6 +629,8 @@ export const PaymentHistoryScreen: React.FC = () => {
                                   className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs flex-shrink-0 ${
                                     inst.isPaid
                                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                                      : inst.isDelayed
+                                      ? 'bg-red-500/20 text-red-400 border border-red-500/40'
                                       : inst.installmentNumber === paidEmis + 1
                                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
                                       : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
@@ -623,13 +639,17 @@ export const PaymentHistoryScreen: React.FC = () => {
                                   {inst.isPaid ? '✓' : inst.installmentNumber}
                                 </div>
                                 <div>
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-bold text-white">
                                       Week {inst.installmentNumber} Installment
                                     </span>
                                     {inst.isPaid ? (
                                       <span className="text-[9px] bg-emerald-500/20 text-emerald-300 font-bold px-1.5 py-0.2 rounded uppercase">
                                         Paid
+                                      </span>
+                                    ) : inst.isDelayed ? (
+                                      <span className="text-[9px] bg-red-500/20 text-red-300 border border-red-500/40 font-bold px-1.5 py-0.2 rounded uppercase">
+                                        Delayed
                                       </span>
                                     ) : inst.installmentNumber === paidEmis + 1 ? (
                                       <span className="text-[9px] bg-amber-500/20 text-amber-300 font-bold px-1.5 py-0.2 rounded uppercase">
@@ -644,6 +664,11 @@ export const PaymentHistoryScreen: React.FC = () => {
                                   <span className="text-[11px] text-zinc-400 font-mono block mt-0.5">
                                     Scheduled: {formatDisplayDate(inst.dueDate)}
                                   </span>
+                                  {inst.lateFee > 0 && (
+                                    <span className="text-[10px] text-red-400 font-semibold font-mono block">
+                                      Includes +{formatCurrency(inst.lateFee)} Late Payment Fee
+                                    </span>
+                                  )}
                                   {inst.payment && (
                                     <span className="text-[10px] text-emerald-400/90 font-mono block">
                                       Paid on {formatDisplayDate(inst.payment.createdAt)} • Ref: {inst.payment?.reference || inst.payment?.transactionRef}
@@ -653,11 +678,15 @@ export const PaymentHistoryScreen: React.FC = () => {
                               </div>
 
                               <div className="text-right">
-                                <span className="font-extrabold text-white block">
-                                  {formatCurrency(inst.amount)}
+                                <span className={`font-extrabold block ${inst.isDelayed ? 'text-red-300' : 'text-white'}`}>
+                                  {formatCurrency(inst.amount + inst.lateFee)}
                                 </span>
                                 <span className="text-[10px] text-zinc-400 block font-mono">
-                                  0% Interest
+                                  {inst.lateFee > 0
+                                    ? `${formatCurrency(inst.amount)} + ${formatCurrency(inst.lateFee)} Fee`
+                                    : inst.isDelayed
+                                    ? 'Overdue EMI'
+                                    : '0% Interest'}
                                 </span>
                               </div>
                             </div>
@@ -673,7 +702,13 @@ export const PaymentHistoryScreen: React.FC = () => {
                             onClick={() => navigate(`/app/pay?planId=${plan.id}`)}
                             className="w-full py-2.5 rounded-xl bg-gradient-to-r from-akr-gold via-amber-400 to-akr-gold-dark hover:brightness-110 text-black font-extrabold text-xs shadow-gold-glow flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                           >
-                            <span>Pay Next Weekly EMI ({formatCurrency(plan.emiAmount)})</span>
+                            <span>
+                              {planOverdueInfo.isOverdue
+                                ? `Pay Delayed EMI (${planOverdueInfo.missedWeeks} wk)${
+                                    planOverdueInfo.lateFee > 0 ? ` + ${formatCurrency(planOverdueInfo.lateFee)} Fee` : ''
+                                  } • ${formatCurrency(planOverdueInfo.mandatoryOverduePayable)}`
+                                : `Pay Next Weekly EMI (${formatCurrency(plan.emiAmount)})`}
+                            </span>
                             <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                           </button>
                         </div>
@@ -757,6 +792,15 @@ export const PaymentHistoryScreen: React.FC = () => {
                       <span className="text-zinc-400">Tenure Coverage:</span>
                       <span className="font-semibold text-emerald-400">
                         {selectedPayment.installmentDescription}
+                      </span>
+                    </div>
+                  )}
+
+                  {Number(selectedPayment.lateFeePaid) > 0 && (
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-zinc-400">Late Payment Fee Paid:</span>
+                      <span className="font-semibold text-red-400">
+                        {formatCurrency(selectedPayment.lateFeePaid)}
                       </span>
                     </div>
                   )}

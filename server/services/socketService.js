@@ -51,11 +51,18 @@ function getIO() {
 // Broadcaster: When a consumer's credit limit, card approval, or details are updated
 function emitConsumerUpdated(consumer) {
   if (!io || !consumer) return;
+  const resolvedLtv =
+    consumer.ltvLimitPercent !== undefined
+      ? Number(consumer.ltvLimitPercent)
+      : consumer.itvLimitPercent !== undefined
+        ? Number(consumer.itvLimitPercent)
+        : 100;
   const payload = {
     consumerId: consumer.id,
     mobile: consumer.mobile,
     creditLimit: consumer.creditLimit !== undefined ? Number(consumer.creditLimit) : 50000,
-    itvLimitPercent: consumer.itvLimitPercent !== undefined ? Number(consumer.itvLimitPercent) : 100,
+    ltvLimitPercent: resolvedLtv,
+    itvLimitPercent: resolvedLtv,
     cardApproved: consumer.cardApproved,
     cardStatus: consumer.cardStatus,
     status: consumer.status,

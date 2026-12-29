@@ -34,7 +34,8 @@ import { useStore } from '../../../store';
 import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
 import { DuesPlan, PlanType, Consumer, PlanCategory } from '../../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../../core/formatters';
-import { calculatePlanOverdue, calculateItvSummary } from '../../../core/domain';
+import { calculatePlanOverdue, calculateLtvSummary } from '../../../core/domain';
+import { MarkPaymentModal } from '../../../components/admin/MarkPaymentModal';
 import {
   adminDuesPlanFormSchema,
   AdminDuesPlanFormData,
@@ -104,6 +105,9 @@ export const DuesManagementScreen: React.FC = () => {
   const [ledgerPayments, setLedgerPayments] = useState<any[]>([]);
   const [isLedgerModalOpen, setIsLedgerModalOpen] = useState(false);
   const [loadingLedgerPayments, setLoadingLedgerPayments] = useState(false);
+
+  // Separate Mark Payment Done Modal State
+  const [markPaidTarget, setMarkPaidTarget] = useState<{ consumerId: string; planId: string } | null>(null);
 
   const openPlanLedger = async (plan: DuesPlan) => {
     setSelectedLedgerPlan(plan);
@@ -1040,6 +1044,19 @@ export const DuesManagementScreen: React.FC = () => {
                               </button>
                             )}
 
+                            {/* Mark Payment Done Button (for separate offline settlement) */}
+                            {p.status === 'active' && p.outstandingAmount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setMarkPaidTarget({ consumerId: p.consumerId, planId: p.id })}
+                                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 transition-all flex items-center gap-1 cursor-pointer shadow-sm"
+                                title="Mark this installment / plan payment as done"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Mark Paid</span>
+                              </button>
+                            )}
+
                             {/* Ledger Button */}
                             <button
                               onClick={() => openPlanLedger(p)}
@@ -1165,6 +1182,16 @@ export const DuesManagementScreen: React.FC = () => {
                         <span>Send Alert</span>
                       </button>
                     )}
+                    {p.status === 'active' && p.outstandingAmount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMarkPaidTarget({ consumerId: p.consumerId, planId: p.id })}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Mark Paid</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => openPlanLedger(p)}
                       className="px-3 py-1.5 rounded-lg bg-[#1E1B13] border border-akr-gold/40 text-akr-gold hover:bg-akr-gold hover:text-black text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -1222,12 +1249,16 @@ export const DuesManagementScreen: React.FC = () => {
             const adjustedOutstanding = editingPlan
               ? Math.max(0, consumerOutstanding - (Number(editingPlan.outstandingAmount) || 0))
               : consumerOutstanding;
-            const itv = calculateItvSummary(consumerCreditLimit, targetConsumer.itvLimitPercent, adjustedOutstanding);
-            const availableCredit = itv.availableCredit;
+            const ltv = calculateLtvSummary(
+              consumerCreditLimit,
+              targetConsumer.ltvLimitPercent ?? targetConsumer.itvLimitPercent,
+              adjustedOutstanding
+            );
+            const availableCredit = ltv.availableCredit;
             const principalNum = Number(principal) || 0;
             const isLimitExceeded = principalNum > availableCredit;
             const shortfall = Math.max(0, principalNum - availableCredit);
-            const recommendedLimit = Math.ceil(((adjustedOutstanding + principalNum) * 100) / itv.itvPercent);
+            const recommendedLimit = Math.ceil(((adjustedOutstanding + principalNum) * 100) / ltv.ltvPercent);
             const isSuspended =
               !editingPlan &&
               (targetConsumer.cardStatus === 'suspended' ||
@@ -1266,15 +1297,15 @@ export const DuesManagementScreen: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Metric Pills: Card Limit | ITV Cap | Active Dues | Available Balance */}
+                  {/* Metric Pills: Card Limit | LTV Cap | Active Dues | Available Balance */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-zinc-800 text-center">
                     <div className="p-2 rounded-lg bg-black/40 border border-zinc-800">
                       <span className="text-[9px] uppercase tracking-wider text-zinc-400 block font-medium">Card Limit</span>
                       <span className="text-xs font-bold text-white font-mono">{formatCurrency(consumerCreditLimit)}</span>
                     </div>
                     <div className="p-2 rounded-lg bg-black/40 border border-sky-500/30">
-                      <span className="text-[9px] uppercase tracking-wider text-sky-400 block font-medium">ITV Limit ({itv.itvPercent}%)</span>
-                      <span className="text-xs font-bold text-sky-300 font-mono">{formatCurrency(itv.usableLimit)}</span>
+                      <span className="text-[9px] uppercase tracking-wider text-sky-400 block font-medium">LTV Limit ({ltv.ltvPercent}%)</span>
+                      <span className="text-xs font-bold text-sky-300 font-mono">{formatCurrency(ltv.usableLimit)}</span>
                     </div>
                     <div className="p-2 rounded-lg bg-black/40 border border-zinc-800">
                       <span className="text-[9px] uppercase tracking-wider text-zinc-400 block font-medium">Active Dues</span>
@@ -1743,8 +1774,12 @@ export const DuesManagementScreen: React.FC = () => {
             const adjustedOutstanding = editingPlan
               ? Math.max(0, consumerOutstanding - (Number(editingPlan.outstandingAmount) || 0))
               : consumerOutstanding;
-            const itv = calculateItvSummary(consumerCreditLimit, targetConsumer?.itvLimitPercent, adjustedOutstanding);
-            const availableCredit = itv.availableCredit;
+            const ltv = calculateLtvSummary(
+              consumerCreditLimit,
+              targetConsumer?.ltvLimitPercent ?? targetConsumer?.itvLimitPercent,
+              adjustedOutstanding
+            );
+            const availableCredit = ltv.availableCredit;
             const principalNum = Number(principal) || 0;
             const isLimitExceeded = Boolean(targetConsumer && principalNum > availableCredit);
             const isSuspended = Boolean(
@@ -1765,7 +1800,7 @@ export const DuesManagementScreen: React.FC = () => {
                   {isSuspended
                     ? 'Cannot Assign — Card Suspended / Blocked'
                     : isLimitExceeded
-                    ? `Cannot Assign — Exceeds ITV Limit (${formatCurrency(availableCredit)} Available)`
+                    ? `Cannot Assign — Exceeds LTV Limit (${formatCurrency(availableCredit)} Available)`
                     : editingPlan
                     ? 'Save Changes'
                     : 'Create & Assign Plan'}
@@ -2514,6 +2549,20 @@ export const DuesManagementScreen: React.FC = () => {
           })()}
         </Modal>
       )}
+
+      {/* Searchable Mark Payment Done Modal (with Confirmation) */}
+      <MarkPaymentModal
+        isOpen={!!markPaidTarget}
+        onClose={() => setMarkPaidTarget(null)}
+        consumers={consumers}
+        initialConsumerId={markPaidTarget?.consumerId || ''}
+        initialPlanId={markPaidTarget?.planId || ''}
+        onSuccess={(msg) => {
+          setOverdueToast(msg);
+          setTimeout(() => setOverdueToast(null), 5000);
+          loadData();
+        }}
+      />
     </div>
   );
 };

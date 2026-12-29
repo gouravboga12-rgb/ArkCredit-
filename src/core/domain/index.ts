@@ -370,9 +370,9 @@ export function applyPaymentToPlan(
   };
 }
 
-export interface ItvSummary {
+export interface LtvSummary {
   cardLimit: number;
-  itvPercent: number;
+  ltvPercent: number;
   usableLimit: number;
   usedAmount: number;
   availableCredit: number;
@@ -380,9 +380,9 @@ export interface ItvSummary {
 }
 
 /**
- * Normalizes an admin-controlled ITV purchase percentage (1-100%).
+ * Normalizes an admin-controlled LTV purchase percentage (1-100%).
  */
-export function normalizeItvPercent(value?: number | string | null, fallback = 100): number {
+export function normalizeLtvPercent(value?: number | string | null, fallback = 100): number {
   if (value === undefined || value === null || value === '') {
     return fallback;
   }
@@ -394,36 +394,42 @@ export function normalizeItvPercent(value?: number | string | null, fallback = 1
 }
 
 /**
- * Computes the usable ITV purchase cap from the card's total limit and ITV percentage.
+ * Computes the usable LTV purchase cap from the card's total limit and LTV percentage.
  */
-export function calculateUsableItvLimit(creditLimit?: number, itvLimitPercent?: number | null): number {
+export function calculateUsableLtvLimit(creditLimit?: number, ltvLimitPercent?: number | null): number {
   const limit = Math.max(0, Number(creditLimit) || 0);
-  const pct = normalizeItvPercent(itvLimitPercent, 100);
+  const pct = normalizeLtvPercent(ltvLimitPercent, 100);
   return Math.max(0, Math.round((limit * pct) / 100));
 }
 
 /**
- * Computes Card Limit, ITV Limit (%), Usable Cap, Available Balance, and separate Usage (%).
+ * Computes Card Limit, LTV Limit (%), Usable Cap, Available Balance, and separate Usage (%).
  */
-export function calculateItvSummary(
+export function calculateLtvSummary(
   creditLimit?: number,
-  itvLimitPercent?: number | null,
+  ltvLimitPercent?: number | null,
   usedAmount?: number
-): ItvSummary {
+): LtvSummary {
   const cardLimit = Math.max(0, Number(creditLimit) || 0);
-  const itvPercent = normalizeItvPercent(itvLimitPercent, 100);
-  const usableLimit = calculateUsableItvLimit(cardLimit, itvPercent);
+  const ltvPercent = normalizeLtvPercent(ltvLimitPercent, 100);
+  const usableLimit = calculateUsableLtvLimit(cardLimit, ltvPercent);
   const used = Math.max(0, Number(usedAmount) || 0);
   const availableCredit = Math.max(0, usableLimit - used);
   const usagePercent = usableLimit > 0 ? Math.min(100, Math.round((used / usableLimit) * 100)) : 0;
 
   return {
     cardLimit,
-    itvPercent,
+    ltvPercent,
     usableLimit,
     usedAmount: used,
     availableCredit,
     usagePercent,
   };
 }
+
+// Backward-compatible aliases
+export type ItvSummary = LtvSummary;
+export const normalizeItvPercent = normalizeLtvPercent;
+export const calculateUsableItvLimit = calculateUsableLtvLimit;
+export const calculateItvSummary = calculateLtvSummary;
 

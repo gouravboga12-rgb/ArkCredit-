@@ -230,9 +230,10 @@ export const useStore = create<StoreState>()(
           }
         }
 
-        // Keep cardRequests limit & ITV % in sync if creditLimit or itvLimitPercent changed
+        // Keep cardRequests limit & LTV % in sync if creditLimit or ltvLimitPercent/itvLimitPercent changed
         let newCardRequests = cardRequests;
-        if (updates.creditLimit !== undefined || updates.itvLimitPercent !== undefined) {
+        const nextLtv = updates.ltvLimitPercent ?? updates.itvLimitPercent;
+        if (updates.creditLimit !== undefined || nextLtv !== undefined) {
           newCardRequests = cardRequests.map((r) =>
             r.consumerId === consumerId
               ? {
@@ -240,8 +241,8 @@ export const useStore = create<StoreState>()(
                   ...(updates.creditLimit !== undefined
                     ? { creditLimitApproved: Number(updates.creditLimit) }
                     : {}),
-                  ...(updates.itvLimitPercent !== undefined
-                    ? { itvLimitPercent: Number(updates.itvLimitPercent) }
+                  ...(nextLtv !== undefined
+                    ? { ltvLimitPercent: Number(nextLtv), itvLimitPercent: Number(nextLtv) }
                     : {}),
                 }
               : r
@@ -1272,6 +1273,7 @@ export const useStore = create<StoreState>()(
               live &&
               (live.cardApproved !== cSession.consumer.cardApproved ||
                 live.creditLimit !== cSession.consumer.creditLimit ||
+                live.ltvLimitPercent !== cSession.consumer.ltvLimitPercent ||
                 live.itvLimitPercent !== cSession.consumer.itvLimitPercent ||
                 live.cardStatus !== cSession.consumer.cardStatus ||
                 live.status !== cSession.consumer.status)

@@ -66,13 +66,15 @@ export const AmountCard: React.FC<AmountCardProps> = ({
           </div>
           <div>
             <div className="text-[10px] text-akr-text-muted uppercase">
-              {isOverdue ? 'Overdue Weekly EMI' : 'Next Weekly EMI'}
+              {isOverdue ? 'Delayed EMI + Fee Due' : 'Next Weekly EMI'}
             </div>
             <div className={`font-semibold ${isOverdue ? 'text-red-400' : 'text-white'}`}>
-              {nextEmiAmount > 0 ? formatCurrency(nextEmiAmount) : 'No EMI'}
+              {nextEmiAmount > 0 || overdueAmount > 0
+                ? formatCurrency(isOverdue ? nextEmiAmount + overdueAmount : nextEmiAmount)
+                : 'No EMI'}
               {isOverdue && overdueAmount > 0 && (
                 <span className="text-[10px] text-red-400 font-normal ml-1">
-                  (+{formatCurrency(overdueAmount)} fee)
+                  ({formatCurrency(nextEmiAmount)} + {formatCurrency(overdueAmount)} fee)
                 </span>
               )}
             </div>

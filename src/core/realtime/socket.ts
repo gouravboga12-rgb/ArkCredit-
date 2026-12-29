@@ -33,15 +33,27 @@ function handleIncomingRealtimeEvent(type: string, payload: any, source: string)
   switch (type) {
     case 'CONSUMER_UPDATED':
     case 'ADMIN_CONSUMER_UPDATED': {
-      const { consumerId, creditLimit, itvLimitPercent, cardApproved, cardStatus, status, mobile } = payload;
+      const {
+        consumerId,
+        creditLimit,
+        ltvLimitPercent,
+        itvLimitPercent,
+        cardApproved,
+        cardStatus,
+        status,
+        mobile,
+      } = payload;
       if (!consumerId && !mobile) return;
 
+      const resolvedLtv = ltvLimitPercent ?? itvLimitPercent;
       const store = useStore.getState();
 
       // 1. Update consumer in store directory (if admin or present)
       store.updateConsumerProfile(consumerId, {
         ...(creditLimit !== undefined ? { creditLimit: Number(creditLimit) } : {}),
-        ...(itvLimitPercent !== undefined ? { itvLimitPercent: Number(itvLimitPercent) } : {}),
+        ...(resolvedLtv !== undefined
+          ? { ltvLimitPercent: Number(resolvedLtv), itvLimitPercent: Number(resolvedLtv) }
+          : {}),
         ...(cardApproved !== undefined ? { cardApproved } : {}),
         ...(cardStatus ? { cardStatus } : {}),
         ...(status ? { status } : {}),
@@ -56,8 +68,10 @@ function handleIncomingRealtimeEvent(type: string, payload: any, source: string)
         const updatedConsumer = {
           ...currentSession.consumer,
           creditLimit: creditLimit !== undefined ? Number(creditLimit) : currentSession.consumer.creditLimit,
+          ltvLimitPercent:
+            resolvedLtv !== undefined ? Number(resolvedLtv) : currentSession.consumer.ltvLimitPercent,
           itvLimitPercent:
-            itvLimitPercent !== undefined ? Number(itvLimitPercent) : currentSession.consumer.itvLimitPercent,
+            resolvedLtv !== undefined ? Number(resolvedLtv) : currentSession.consumer.itvLimitPercent,
           cardApproved: cardApproved !== undefined ? cardApproved : currentSession.consumer.cardApproved,
           cardStatus: cardStatus || currentSession.consumer.cardStatus,
           ...(status ? { status } : {}),

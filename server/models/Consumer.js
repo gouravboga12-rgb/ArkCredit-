@@ -13,6 +13,7 @@ const ConsumerSchema = new mongoose.Schema({
   passwordHash: { type: String, default: 'Demo@123' },
   cardApproved: { type: Boolean, default: false },
   creditLimit: { type: Number, default: 0 },
+  ltvLimitPercent: { type: Number, default: 100, min: 1, max: 100 },
   itvLimitPercent: { type: Number, default: 100, min: 1, max: 100 },
   cardStatus: { type: String, default: 'not_applied' },
   cardNumber: { type: String, default: '' },

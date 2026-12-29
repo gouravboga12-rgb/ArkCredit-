@@ -208,6 +208,7 @@ export const consumerApi = {
   getDues: () =>
     request<{
       creditLimit?: number;
+      ltvLimitPercent?: number;
       itvLimitPercent?: number;
       usableCreditLimit?: number;
       availableCredit?: number;
@@ -450,6 +451,7 @@ export const adminApi = {
     mode: PaymentMode;
     reference: string;
     date: string;
+    installmentDescription?: string;
   }) =>
     request<PaymentResult>('/admin/payments/offline', {
       method: 'POST',
@@ -498,7 +500,7 @@ export const adminApi = {
 
   updateCardRequestStatus: (
     id: string,
-    data: { status: CardRequestStatus; remarks?: string; creditLimit?: number; itvLimitPercent?: number }
+    data: { status: CardRequestStatus; remarks?: string; creditLimit?: number; ltvLimitPercent?: number; itvLimitPercent?: number }
   ) =>
     request<CardRequest>(`/admin/card-requests/${id}/status`, {
       method: 'PUT',
@@ -507,9 +509,9 @@ export const adminApi = {
 
   updateCardRequestCreditLimit: (
     id: string,
-    data: { creditLimit?: number; itvLimitPercent?: number; remarks?: string }
+    data: { creditLimit?: number; ltvLimitPercent?: number; itvLimitPercent?: number; remarks?: string }
   ) =>
-    request<{ success: boolean; cardRequest: CardRequest; creditLimit: number; itvLimitPercent: number }>(
+    request<{ success: boolean; cardRequest: CardRequest; creditLimit: number; ltvLimitPercent: number; itvLimitPercent?: number }>(
       `/admin/card-requests/${id}/credit-limit`,
       {
         method: 'PUT',

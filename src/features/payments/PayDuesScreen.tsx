@@ -69,6 +69,13 @@ export const PayDuesScreen: React.FC = () => {
       }
     }
     loadDues();
+
+    window.addEventListener('akr_dues_realtime_update', loadDues);
+    window.addEventListener('akr_payment_realtime_update', loadDues);
+    return () => {
+      window.removeEventListener('akr_dues_realtime_update', loadDues);
+      window.removeEventListener('akr_payment_realtime_update', loadDues);
+    };
   }, [preselectedPlanId]);
 
   // Derived totals based on selection
@@ -121,23 +128,31 @@ export const PayDuesScreen: React.FC = () => {
     ? plans.filter((p) => !isPlanOverdue(p)).reduce((sum, p) => sum + p.emiAmount, 0)
     : 0;
 
-  // Mandatory non-negotiable minimum overdue payment total
+  // Mandatory non-negotiable minimum overdue payment total & full settlement total (both include late fee!)
   const mandatoryOverdueTotal = overdueBaseEmi + totalLateFee + nonOverdueEmi;
+  const totalPayableWithFee = totalOutstanding + totalLateFee;
 
-  // Calculate actual payable amount
+  // Calculate actual payable amount (never drop late fee on final or full settlement)
   const payableAmount = (() => {
     if (paymentOption === 'emi') {
       if (hasOverdue) {
-        return Math.min(mandatoryOverdueTotal + (selectedWeeks - 1) * nextEmiAmount, totalOutstanding);
+        const extraWeeksAmt =
+          isPayAll
+            ? (selectedWeeks - 1) * nextEmiAmount
+            : Math.min(
+                Math.max(0, (currentPlan?.remainingEmis || 1) - totalMissedWeeks),
+                Math.max(0, selectedWeeks - 1)
+              ) * nextEmiAmount;
+        return Math.min(mandatoryOverdueTotal + extraWeeksAmt, totalPayableWithFee);
       }
       const weeksAmount = (nextEmiAmount > 0 ? nextEmiAmount : totalOutstanding) * selectedWeeks;
-      return Math.min(weeksAmount, totalOutstanding);
+      return Math.min(weeksAmount, totalPayableWithFee);
     }
     if (paymentOption === 'full') {
-      return totalOutstanding;
+      return totalPayableWithFee;
     }
     const parsed = Number(customAmount);
-    return isNaN(parsed) || parsed <= 0 ? 0 : Math.min(parsed, totalOutstanding);
+    return isNaN(parsed) || parsed <= 0 ? 0 : Math.min(parsed, totalPayableWithFee);
   })();
 
   const isCustomBelowMandatory =
@@ -435,7 +450,8 @@ export const PayDuesScreen: React.FC = () => {
               </button>
 
               {plans.map((p) => {
-                const planIsOverdue = isPlanOverdue(p);
+                const planOverdueInfo = calculatePlanOverdue(p);
+                const planIsOverdue = planOverdueInfo.isOverdue;
                 return (
                   <button
                     key={p.id}
@@ -454,6 +470,13 @@ export const PayDuesScreen: React.FC = () => {
                   >
                     {planIsOverdue && <span className="w-2 h-2 rounded-full bg-red-500 animate-ping inline-block" />}
                     <span>{p.title}</span>
+                    {planIsOverdue && planOverdueInfo.lateFee > 0 && (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                        selectedPlanId === p.id ? 'bg-black/20 text-black' : 'bg-red-500/20 text-red-300'
+                      }`}>
+                        +{formatCurrency(planOverdueInfo.lateFee)} fee
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -519,9 +542,9 @@ export const PayDuesScreen: React.FC = () => {
                   </span>
                 </div>
                 {currentPlan && calculatePlanOverdue(currentPlan).isOverdue && (
-                  <div className="flex justify-between items-center text-red-400 font-mono bg-red-950/30 px-2 py-1 rounded border border-red-500/20">
+                  <div className="flex justify-between items-center text-red-400 font-mono bg-red-950/30 px-2 py-1.5 rounded border border-red-500/20">
                     <span>
-                      Overdue EMIs ({calculatePlanOverdue(currentPlan).missedWeeks} {calculatePlanOverdue(currentPlan).missedWeeks === 1 ? 'wk' : 'wks'} missed)
+                      Delayed Installments ({calculatePlanOverdue(currentPlan).missedWeeks} {calculatePlanOverdue(currentPlan).missedWeeks === 1 ? 'wk' : 'wks'} missed)
                     </span>
                     <span className="font-bold">
                       {formatCurrency(calculatePlanOverdue(currentPlan).overdueEmiTotal)}
@@ -529,10 +552,18 @@ export const PayDuesScreen: React.FC = () => {
                     </span>
                   </div>
                 )}
+                {currentPlan && calculatePlanOverdue(currentPlan).lateFee > 0 && (
+                  <div className="flex justify-between items-center text-red-400 text-xs font-semibold">
+                    <span>Late Payment Fee Penalty</span>
+                    <span>+{formatCurrency(calculatePlanOverdue(currentPlan).lateFee)}</span>
+                  </div>
+                )}
                 <div className="pt-2.5 mt-2 border-t border-akr-border flex justify-between items-center font-bold text-sm">
-                  <span className="text-white">Total Outstanding</span>
+                  <span className="text-white">
+                    {totalLateFee > 0 ? 'Total Outstanding + Late Fee' : 'Total Outstanding'}
+                  </span>
                   <span className="text-akr-gold">
-                    {formatCurrency(currentPlan.outstandingAmount)}
+                    {formatCurrency(currentPlan.outstandingAmount + (Number(currentPlan.overdueAmount) || 0))}
                   </span>
                 </div>
               </div>
@@ -585,8 +616,8 @@ export const PayDuesScreen: React.FC = () => {
                     <span className="text-sm font-bold text-akr-gold">
                       {formatCurrency(
                         hasOverdue
-                          ? mandatoryOverdueTotal + (selectedWeeks - 1) * nextEmiAmount
-                          : nextEmiAmount * selectedWeeks
+                          ? Math.min(mandatoryOverdueTotal + (selectedWeeks - 1) * nextEmiAmount, totalPayableWithFee)
+                          : Math.min(nextEmiAmount * selectedWeeks, totalPayableWithFee)
                       )}
                     </span>
                   </div>
@@ -595,9 +626,11 @@ export const PayDuesScreen: React.FC = () => {
                   {paymentOption === 'emi' && currentPlan && (currentPlan.remainingEmis || 1) > 1 && (
                     <div className="mt-2.5 pt-2 border-t border-zinc-700/60 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                        <span>Select Weeks to Pay:</span>
+                        <span>{hasOverdue ? 'Add Extra Upcoming Weeks:' : 'Select Weeks to Pay:'}</span>
                         <span className="text-akr-gold font-bold">
-                          {selectedWeeks} {selectedWeeks === 1 ? 'Week' : 'Weeks'} ({formatCurrency(nextEmiAmount * selectedWeeks)})
+                          {hasOverdue
+                            ? `Overdue (${totalMissedWeeks} wk) + ${selectedWeeks - 1} extra${totalLateFee > 0 ? ` + ${formatCurrency(totalLateFee)} Fee` : ''}`
+                            : `${selectedWeeks} ${selectedWeeks === 1 ? 'Week' : 'Weeks'} (${formatCurrency(nextEmiAmount * selectedWeeks)})`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -645,10 +678,17 @@ export const PayDuesScreen: React.FC = () => {
                     onChange={() => setPaymentOption('full')}
                     className="accent-akr-gold"
                   />
-                  <span>Pay Full Outstanding</span>
+                  <div>
+                    <span>Pay Full Outstanding</span>
+                    {totalLateFee > 0 && (
+                      <span className="block text-[10px] text-red-400 font-mono">
+                        Includes +{formatCurrency(totalLateFee)} Late Payment Fee
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <span className="text-sm font-bold text-akr-gold">
-                  {formatCurrency(totalOutstanding)}
+                  {formatCurrency(totalPayableWithFee)}
                 </span>
               </label>
 
@@ -686,11 +726,11 @@ export const PayDuesScreen: React.FC = () => {
                         type="number"
                         placeholder={
                           hasOverdue
-                            ? `Min ${mandatoryOverdueTotal} • Max ${totalOutstanding}`
-                            : `Max ${totalOutstanding}`
+                            ? `Min ${mandatoryOverdueTotal} • Max ${totalPayableWithFee}`
+                            : `Max ${totalPayableWithFee}`
                         }
                         value={customAmount}
-                        max={totalOutstanding}
+                        max={totalPayableWithFee}
                         onChange={(e) => setCustomAmount(e.target.value)}
                         className={`w-full pl-8 pr-4 py-2 bg-akr-bg border rounded-lg text-sm text-white outline-none ${
                           isCustomBelowMandatory

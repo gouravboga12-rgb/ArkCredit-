@@ -733,7 +733,14 @@ async function fetchCreditReport({
 
   const responseData = await response.json().catch(() => ({}));
 
-  if (!response.ok || responseData.status === false) {
+  const resultCode = Number(responseData?.data?.result_code);
+  const isNoRecordPayload =
+    responseData?.data?.code === 7 ||
+    resultCode === 103 ||
+    resultCode === 102 ||
+    /no\s*(bureau\s*)?record\s*found/i.test(String(responseData?.data?.message || responseData?.message || ''));
+
+  if (!response.ok || responseData.status === false || isNoRecordPayload) {
     const fieldValidationErrors =
       responseData?.data && typeof responseData.data === 'object' && !responseData.data.message
         ? Object.values(responseData.data)
@@ -747,14 +754,9 @@ async function fetchCreditReport({
         ? `${responseData?.message || 'Validation Error'}: ${fieldValidationErrors}`
         : responseData?.message) ||
       `Satmat ${selectedBureau.toUpperCase()} API failed with HTTP ${response.status}`;
-    const isNoRecord =
-      responseData?.data?.code === 7 ||
-      responseData?.data?.result_code === 103 ||
-      responseData?.data?.result_code === 102 ||
-      /no\s*(bureau\s*)?record\s*found/i.test(String(errMsg));
     const err = new Error(errMsg);
     err.status = response.status;
-    err.isNoRecord = isNoRecord;
+    err.isNoRecord = isNoRecordPayload;
     err.satmatResponse = responseData;
     throw err;
   }

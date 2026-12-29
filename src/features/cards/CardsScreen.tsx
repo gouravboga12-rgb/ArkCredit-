@@ -22,7 +22,7 @@ import {
 import { consumerApi } from '../../core/api';
 import { CardType, CardRequest, DuesPlan, Consumer } from '../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../core/formatters';
-import { calculateItvSummary, normalizeItvPercent } from '../../core/domain';
+import { calculateLtvSummary, normalizeLtvPercent } from '../../core/domain';
 import { useStore } from '../../store';
 import {
   PageHeader,
@@ -42,6 +42,7 @@ export const CardsScreen: React.FC = () => {
   const [myCardRequests, setMyCardRequests] = useState<CardRequest[]>([]);
   const [duesData, setDuesData] = useState<{
     creditLimit?: number;
+    ltvLimitPercent?: number;
     itvLimitPercent?: number;
     usableCreditLimit?: number;
     availableCredit?: number;
@@ -94,7 +95,11 @@ export const CardsScreen: React.FC = () => {
 
       const updates: Partial<Consumer> = {};
       if (detail.creditLimit !== undefined) updates.creditLimit = Number(detail.creditLimit);
-      if (detail.itvLimitPercent !== undefined) updates.itvLimitPercent = Number(detail.itvLimitPercent);
+      const nextLtv = detail.ltvLimitPercent ?? detail.itvLimitPercent;
+      if (nextLtv !== undefined) {
+        updates.ltvLimitPercent = Number(nextLtv);
+        updates.itvLimitPercent = Number(nextLtv);
+      }
       if (detail.cardStatus) updates.cardStatus = detail.cardStatus;
       if (detail.cardApproved !== undefined) updates.cardApproved = detail.cardApproved;
       if (detail.status) updates.status = detail.status;
@@ -255,7 +260,7 @@ export const CardsScreen: React.FC = () => {
     return duesPlans.filter((p) => p.consumerId === consumer.id && p.status === 'active');
   }, [duesData, duesPlans, consumer]);
 
-  // Financial Calculations (Card Limit × Admin-Controlled ITV Limit %)
+  // Financial Calculations (Card Limit × Admin-Controlled LTV Limit %)
   const approvedLimit = approvedCardRequest?.creditLimitApproved || userCardRequest?.creditLimitApproved;
   const totalCreditLimit =
     duesData?.creditLimit && duesData.creditLimit > 0
@@ -264,10 +269,14 @@ export const CardsScreen: React.FC = () => {
         ? consumer.creditLimit
         : (approvedLimit && approvedLimit > 0 ? approvedLimit : 30000);
 
-  const itvLimitPercent = normalizeItvPercent(
-    duesData?.itvLimitPercent ??
+  const ltvLimitPercent = normalizeLtvPercent(
+    duesData?.ltvLimitPercent ??
+      duesData?.itvLimitPercent ??
+      consumer?.ltvLimitPercent ??
       consumer?.itvLimitPercent ??
+      approvedCardRequest?.ltvLimitPercent ??
       approvedCardRequest?.itvLimitPercent ??
+      userCardRequest?.ltvLimitPercent ??
       userCardRequest?.itvLimitPercent,
     100
   );
@@ -276,10 +285,10 @@ export const CardsScreen: React.FC = () => {
     ? duesData.totalOutstanding
     : activePlans.reduce((sum, p) => sum + (p.outstandingAmount || 0), 0);
 
-  const itvSummary = calculateItvSummary(totalCreditLimit, itvLimitPercent, usedAmount);
-  const usableItvLimit = itvSummary.usableLimit;
-  const availableBalance = itvSummary.availableCredit;
-  const utilizationRate = itvSummary.usagePercent;
+  const ltvSummary = calculateLtvSummary(totalCreditLimit, ltvLimitPercent, usedAmount);
+  const usableLtvLimit = ltvSummary.usableLimit;
+  const availableBalance = ltvSummary.availableCredit;
+  const utilizationRate = ltvSummary.usagePercent;
 
   const handleApplicationSuccess = (req: CardRequest) => {
     setSubmittedRequest(req);
@@ -498,16 +507,16 @@ export const CardsScreen: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* Admin-Controlled ITV Limit (Purchase %) — Distinct from Usage % */}
+                      {/* Admin-Controlled LTV Limit (Purchase %) — Distinct from Usage % */}
                       <div className="text-center border-x border-zinc-700/60 px-1">
                         <span className="text-[8px] sm:text-[9px] text-sky-300 uppercase font-bold tracking-wider block">
-                          ITV Limit
+                          LTV Limit
                         </span>
                         <span className="text-xs sm:text-base font-extrabold text-sky-300 font-sans tracking-tight block leading-tight">
-                          {itvSummary.itvPercent}%
+                          {ltvSummary.ltvPercent}%
                         </span>
                         <span className="text-[8px] sm:text-[9px] text-zinc-300 font-mono block">
-                          Cap: {formatCurrency(usableItvLimit)}
+                          Cap: {formatCurrency(usableLtvLimit)}
                         </span>
                       </div>
 
@@ -525,7 +534,7 @@ export const CardsScreen: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Separate Usage % Bar (against Usable ITV Cap) */}
+                    {/* Separate Usage % Bar (against Usable LTV Cap) */}
                     <div className="pt-1.5 border-t border-zinc-800/80 space-y-1">
                       <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] font-mono">
                         <span className="text-zinc-300">
@@ -533,7 +542,7 @@ export const CardsScreen: React.FC = () => {
                           <span className="text-amber-300 font-bold">({utilizationRate}% Usage)</span>
                         </span>
                         <span className="text-sky-300 font-semibold">
-                          Purchase %: {itvSummary.itvPercent}% ITV
+                          Purchase %: {ltvSummary.ltvPercent}% LTV
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-zinc-800 border border-zinc-700/60 overflow-hidden">
@@ -638,17 +647,17 @@ export const CardsScreen: React.FC = () => {
                   </div>
                 </div>
               ) : isApproved ? (
-                /* APPROVED STATE: ITV Purchase Limit, Card Controls & Active EMIs */
+                /* APPROVED STATE: LTV Purchase Limit, Card Controls & Active EMIs */
                 <div className="space-y-4">
-                  {/* Admin-Controlled ITV Limit Breakdown Card */}
+                  {/* Admin-Controlled LTV Limit Breakdown Card */}
                   <div className="p-4 rounded-card bg-akr-surface border border-sky-500/30 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
-                        <span>ITV Purchase Limit & Usage Breakdown</span>
+                        <span>LTV Purchase Limit & Usage Breakdown</span>
                       </h4>
                       <span className="text-[10px] bg-sky-500/15 text-sky-300 px-2 py-0.5 rounded-full border border-sky-500/30 font-bold">
-                        ITV: {itvSummary.itvPercent}%
+                        LTV: {ltvSummary.ltvPercent}%
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-center text-xs">
@@ -657,8 +666,8 @@ export const CardsScreen: React.FC = () => {
                         <span className="font-bold text-akr-gold font-mono">{formatCurrency(totalCreditLimit)}</span>
                       </div>
                       <div className="p-2 rounded-xl bg-akr-bg border border-sky-500/30">
-                        <span className="text-[9px] text-sky-300 uppercase block">ITV Limit ({itvSummary.itvPercent}%)</span>
-                        <span className="font-bold text-sky-300 font-mono">{formatCurrency(usableItvLimit)}</span>
+                        <span className="text-[9px] text-sky-300 uppercase block">LTV Limit ({ltvSummary.ltvPercent}%)</span>
+                        <span className="font-bold text-sky-300 font-mono">{formatCurrency(usableLtvLimit)}</span>
                       </div>
                       <div className="p-2 rounded-xl bg-akr-bg border border-akr-border/60">
                         <span className="text-[9px] text-zinc-400 uppercase block">Current Usage</span>
@@ -666,8 +675,8 @@ export const CardsScreen: React.FC = () => {
                       </div>
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      Based on your store-approved <strong className="text-sky-300">{itvSummary.itvPercent}% ITV Limit</strong>, up to{' '}
-                      <strong className="text-white">{formatCurrency(usableItvLimit)}</strong> of your{' '}
+                      Based on your store-approved <strong className="text-sky-300">{ltvSummary.ltvPercent}% LTV Limit</strong>, up to{' '}
+                      <strong className="text-white">{formatCurrency(usableLtvLimit)}</strong> of your{' '}
                       {formatCurrency(totalCreditLimit)} card can be used for store EMI purchases.
                     </p>
                   </div>
@@ -747,7 +756,7 @@ export const CardsScreen: React.FC = () => {
                       </div>
                     ) : (
                       <div className="p-4 rounded-xl bg-akr-surface border border-akr-border/60 text-center text-xs text-zinc-400">
-                        No active EMIs currently. Your usable ITV balance of {formatCurrency(usableItvLimit)} ({itvSummary.itvPercent}% of {formatCurrency(totalCreditLimit)} card limit) is ready for store purchases!
+                        No active EMIs currently. Your usable LTV balance of {formatCurrency(usableLtvLimit)} ({ltvSummary.ltvPercent}% of {formatCurrency(totalCreditLimit)} card limit) is ready for store purchases!
                       </div>
                     )}
                   </div>

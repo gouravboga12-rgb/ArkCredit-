@@ -103,15 +103,15 @@ export const DuePaymentCard: React.FC<DuePaymentCardProps> = ({
         <div className="text-right">
           <span className="text-[11px] font-medium text-zinc-400 block mb-0.5">
             {isOverdue
-              ? `Overdue Weekly EMI (${overdueInfo.missedWeeks} ${overdueInfo.missedWeeks === 1 ? 'wk' : 'wks'})`
+              ? `Delayed EMI (${overdueInfo.missedWeeks} ${overdueInfo.missedWeeks === 1 ? 'wk' : 'wks'})${overdueInfo.lateFee > 0 ? ' + Fee' : ''}`
               : 'Weekly Payment'}
           </span>
           <span className="text-base sm:text-lg font-black text-white font-sans tracking-tight block">
-            {formatCurrency(isOverdue ? overdueInfo.overdueEmiTotal : displayEmi)}
+            {formatCurrency(isOverdue ? overdueInfo.mandatoryOverduePayable : displayEmi)}
           </span>
-          {Boolean(plan.overdueAmount && plan.overdueAmount > 0) && (
+          {Boolean(overdueInfo.lateFee > 0) && (
             <span className="text-[10px] text-red-400 font-semibold block">
-              +{formatCurrency(plan.overdueAmount)} Late Fee
+              {formatCurrency(overdueInfo.overdueEmiTotal)} EMI + {formatCurrency(overdueInfo.lateFee)} Late Fee
             </span>
           )}
         </div>

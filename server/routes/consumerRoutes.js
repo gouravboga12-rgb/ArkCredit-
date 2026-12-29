@@ -23,8 +23,9 @@ const {
   fetchCreditReport,
 } = require('../services/satmatService');
 const {
-  normalizeItvPercent,
-  calculateUsableItvLimit,
+  normalizeLtvPercent,
+  calculateUsableLtvLimit,
+  applyPaymentToPlanDoc,
 } = require('../utils/creditLimit');
 
 function maskEmail(email) {
@@ -123,14 +124,15 @@ router.post('/auth/login', async (req, res) => {
 
     // Allow suspended / blocked users to log in so they can clearly view their card status and settle existing EMIs
     const cObj = consumer.toObject();
-    const itvLimitPercent = normalizeItvPercent(cObj.itvLimitPercent, 100);
+    const ltvLimitPercent = normalizeLtvPercent(cObj.ltvLimitPercent ?? cObj.itvLimitPercent, 100);
     const session = {
       userType: 'consumer',
       token: `jwt-token-${consumer.id}`,
       consumer: {
         ...cObj,
-        itvLimitPercent,
-        usableCreditLimit: calculateUsableItvLimit(cObj.creditLimit, itvLimitPercent),
+        ltvLimitPercent,
+        itvLimitPercent: ltvLimitPercent,
+        usableCreditLimit: calculateUsableLtvLimit(cObj.creditLimit, ltvLimitPercent),
       },
       expiresAt: new Date(Date.now() + 86400000).toISOString()
     };
@@ -363,14 +365,15 @@ const handleGoogleLogin = async (req, res) => {
     }
 
     const cObj = consumer.toObject();
-    const itvLimitPercent = normalizeItvPercent(cObj.itvLimitPercent, 100);
+    const ltvLimitPercent = normalizeLtvPercent(cObj.ltvLimitPercent ?? cObj.itvLimitPercent, 100);
     const session = {
       userType: 'consumer',
       token: `jwt-token-${consumer.id}`,
       consumer: {
         ...cObj,
-        itvLimitPercent,
-        usableCreditLimit: calculateUsableItvLimit(cObj.creditLimit, itvLimitPercent),
+        ltvLimitPercent,
+        itvLimitPercent: ltvLimitPercent,
+        usableCreditLimit: calculateUsableLtvLimit(cObj.creditLimit, ltvLimitPercent),
       },
       expiresAt: new Date(Date.now() + 86400000).toISOString(),
     };
@@ -656,11 +659,12 @@ router.get('/profile', async (req, res) => {
   const consumer = await Consumer.findOne({ id: consumerId });
   if (!consumer) return res.status(404).json({ error: 'Consumer not found' });
   const cObj = consumer.toObject();
-  const itvLimitPercent = normalizeItvPercent(cObj.itvLimitPercent, 100);
+  const ltvLimitPercent = normalizeLtvPercent(cObj.ltvLimitPercent ?? cObj.itvLimitPercent, 100);
   return res.json({
     ...cObj,
-    itvLimitPercent,
-    usableCreditLimit: calculateUsableItvLimit(cObj.creditLimit, itvLimitPercent),
+    ltvLimitPercent,
+    itvLimitPercent: ltvLimitPercent,
+    usableCreditLimit: calculateUsableLtvLimit(cObj.creditLimit, ltvLimitPercent),
   });
 });
 
@@ -668,9 +672,10 @@ router.put('/profile', async (req, res) => {
   const consumerId = getConsumerId(req);
   if (!consumerId) return res.status(401).json({ error: 'Unauthorized' });
 
-  // Prevent consumer from self-modifying admin-controlled creditLimit, itvLimitPercent, cardStatus, or cardApproved
+  // Prevent consumer from self-modifying admin-controlled creditLimit, ltvLimitPercent, cardStatus, or cardApproved
   const {
     creditLimit: _ignoredLimit,
+    ltvLimitPercent: _ignoredLtv,
     itvLimitPercent: _ignoredItv,
     usableCreditLimit: _ignoredUsable,
     cardApproved: _ignoredApproved,
@@ -690,8 +695,8 @@ router.get('/dues', async (req, res) => {
 
   const consumer = await Consumer.findOne({ id: consumerId });
   const creditLimit = consumer ? (Number(consumer.creditLimit) || 0) : 0;
-  const itvLimitPercent = normalizeItvPercent(consumer?.itvLimitPercent, 100);
-  const usableCreditLimit = calculateUsableItvLimit(creditLimit, itvLimitPercent);
+  const ltvLimitPercent = normalizeLtvPercent(consumer?.ltvLimitPercent ?? consumer?.itvLimitPercent, 100);
+  const usableCreditLimit = calculateUsableLtvLimit(creditLimit, ltvLimitPercent);
 
   const plans = await DuesPlan.find({ consumerId, status: 'active' });
   const allPlans = await DuesPlan.find({ consumerId });
@@ -730,7 +735,8 @@ router.get('/dues', async (req, res) => {
 
   return res.json({
     creditLimit,
-    itvLimitPercent,
+    ltvLimitPercent,
+    itvLimitPercent: ltvLimitPercent,
     usableCreditLimit,
     availableCredit,
     totalOutstanding,
@@ -838,86 +844,47 @@ router.post('/razorpay/verify-payment', async (req, res) => {
     const consumer = await Consumer.findOne({ id: consumerId });
     let planTypeId = 'pt_loan_emi';
     let planTitle = 'Weekly EMI';
+    let totalLateFeePaid = 0;
+    let totalEmisCovered = 0;
 
-    // 3. Update Plan & Schedule
+    // 3. Update Plan & Schedule (paying pending late fee first, then EMI principal)
     if (planId && planId !== 'all') {
       const plan = await DuesPlan.findOne({ id: planId, consumerId });
       if (plan) {
         planTypeId = plan.planTypeId || 'pt_loan_emi';
         planTitle = plan.title || 'Weekly EMI';
-        const emiAmt = plan.emiAmount > 0 ? plan.emiAmount : numAmount;
-        const newOutstanding = Math.max(0, (plan.outstandingAmount || 0) - numAmount);
+        const settlement = applyPaymentToPlanDoc(plan, numAmount);
+        totalLateFeePaid = settlement.lateFeePaid;
+        totalEmisCovered = settlement.emisCovered;
 
-        let emisCovered = 0;
-        if (newOutstanding === 0) {
-          emisCovered = plan.remainingEmis || 1;
-        } else {
-          emisCovered = Math.max(1, Math.min(plan.remainingEmis || 1, Math.round(numAmount / emiAmt)));
-        }
-
-        plan.outstandingAmount = newOutstanding;
-        plan.remainingEmis = Math.max(0, (plan.remainingEmis || 1) - emisCovered);
-
-        if (plan.outstandingAmount === 0 || plan.remainingEmis === 0) {
-          plan.status = 'completed';
-          plan.outstandingAmount = 0;
-          plan.remainingEmis = 0;
-          plan.nextEmiDate = '';
-        } else {
-          // Fixed calendar schedule progression:
-          // The next due date is strictly for installment index: (totalEmis - remainingEmis)
-          const paidCount = Math.max(0, (plan.totalEmis || 4) - plan.remainingEmis);
-          const baseDateStr = plan.firstEmiDate || plan.startDate || (plan.createdAt ? plan.createdAt.split('T')[0] : '2026-11-02');
-          const base = new Date(baseDateStr);
-          const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
-          const nextDate = new Date(validBase);
-          nextDate.setDate(validBase.getDate() + (7 * paidCount));
-          plan.nextEmiDate = nextDate.toISOString().split('T')[0];
-        }
-
-        plan.overdueAmount = 0;
-        plan.missedWeeks = 0;
-        plan.missedMonths = 0;
+        plan.outstandingAmount = settlement.newOutstanding;
+        plan.remainingEmis = settlement.newRemainingEmis;
+        plan.status = settlement.newStatus;
+        plan.nextEmiDate = settlement.nextEmiDate;
+        plan.overdueAmount = settlement.newOverdueAmount;
+        plan.missedWeeks = settlement.missedWeeks;
+        plan.missedMonths = settlement.missedMonths;
         await plan.save();
       }
     } else {
-      // Pay All: Allocate across active plans
+      // Pay All: Allocate across active plans (settling late fee first on each plan)
       const activePlans = await DuesPlan.find({ consumerId, status: 'active' }).sort({ nextEmiDate: 1 });
       let remainingToApply = numAmount;
       for (const p of activePlans) {
         if (remainingToApply <= 0) break;
-        const deduction = Math.min(remainingToApply, p.outstandingAmount);
-        const emiAmt = p.emiAmount > 0 ? p.emiAmount : deduction;
-        const newOutstanding = Math.max(0, p.outstandingAmount - deduction);
+        const maxNeededForPlan = (Number(p.outstandingAmount) || 0) + (Number(p.overdueAmount) || 0);
+        const deduction = Math.min(remainingToApply, maxNeededForPlan);
+        const settlement = applyPaymentToPlanDoc(p, deduction);
+        totalLateFeePaid += settlement.lateFeePaid;
+        totalEmisCovered += settlement.emisCovered;
 
-        let emisCovered = 0;
-        if (newOutstanding === 0) {
-          emisCovered = p.remainingEmis || 1;
-        } else {
-          emisCovered = Math.max(1, Math.min(p.remainingEmis || 1, Math.round(deduction / emiAmt)));
-        }
-
-        p.outstandingAmount = newOutstanding;
-        p.remainingEmis = Math.max(0, (p.remainingEmis || 1) - emisCovered);
-
-        if (p.outstandingAmount === 0 || p.remainingEmis === 0) {
-          p.status = 'completed';
-          p.outstandingAmount = 0;
-          p.remainingEmis = 0;
-          p.nextEmiDate = '';
-        } else {
-          const paidCount = Math.max(0, (p.totalEmis || 4) - p.remainingEmis);
-          const baseDateStr = p.firstEmiDate || p.startDate || (p.createdAt ? p.createdAt.split('T')[0] : '2026-11-02');
-          const base = new Date(baseDateStr);
-          const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
-          const nextDate = new Date(validBase);
-          nextDate.setDate(validBase.getDate() + (7 * paidCount));
-          p.nextEmiDate = nextDate.toISOString().split('T')[0];
-        }
-
-        p.overdueAmount = 0;
-        p.missedWeeks = 0;
-        p.missedMonths = 0;
+        p.outstandingAmount = settlement.newOutstanding;
+        p.remainingEmis = settlement.newRemainingEmis;
+        p.status = settlement.newStatus;
+        p.nextEmiDate = settlement.nextEmiDate;
+        p.overdueAmount = settlement.newOverdueAmount;
+        p.missedWeeks = settlement.missedWeeks;
+        p.missedMonths = settlement.missedMonths;
         await p.save();
         remainingToApply -= deduction;
       }
@@ -926,6 +893,11 @@ router.post('/razorpay/verify-payment', async (req, res) => {
     // 4. Record Payment document in MongoDB
     const paymentId = `pay_${Date.now().toString(36)}`;
     const matchedPlanForRecord = planId && planId !== 'all' ? await DuesPlan.findOne({ id: planId, consumerId }) : null;
+    const installmentDesc =
+      totalLateFeePaid > 0
+        ? `${Math.max(1, totalEmisCovered)} Weekly EMI(s) + ₹${totalLateFeePaid.toLocaleString('en-IN')} Late Fee`
+        : `${Math.max(1, totalEmisCovered)} Weekly EMI Paid`;
+
     const payment = await Payment.create({
       id: paymentId,
       transactionRef: razorpay_payment_id,
@@ -935,6 +907,8 @@ router.post('/razorpay/verify-payment', async (req, res) => {
       planTitle: matchedPlanForRecord ? matchedPlanForRecord.title : (planId === 'all' ? 'All Active EMI Plans' : planTitle || 'Weekly EMI Repayment'),
       planReference: matchedPlanForRecord ? matchedPlanForRecord.referenceNumber : '',
       amount: numAmount,
+      lateFeePaid: totalLateFeePaid,
+      installmentDescription: installmentDesc,
       mode: mode || 'UPI',
       status: 'success',
       reference: `RZP/${razorpay_payment_id}`,
@@ -1086,16 +1060,20 @@ router.get('/payments', async (req, res) => {
     const planReference = p.planReference || matchedPlan?.referenceNumber || '';
     const emiAmount = matchedPlan?.emiAmount || 0;
 
-    let installmentDescription = '';
-    if (emiAmount > 0 && p.amount > 0) {
-      const weeksCovered = Math.round(p.amount / emiAmount);
-      if (weeksCovered > 1) {
-        installmentDescription = `${weeksCovered} Weekly EMIs Paid`;
+    let installmentDescription = p.installmentDescription || '';
+    if (!installmentDescription) {
+      const feePaid = Number(p.lateFeePaid) || 0;
+      const emiPortion = Math.max(0, p.amount - feePaid);
+      if (emiAmount > 0 && emiPortion > 0) {
+        const weeksCovered = Math.max(1, Math.round(emiPortion / emiAmount));
+        installmentDescription =
+          weeksCovered > 1 ? `${weeksCovered} Weekly EMIs Paid` : '1 Weekly EMI Paid';
       } else {
-        installmentDescription = '1 Weekly EMI Paid';
+        installmentDescription = 'Weekly EMI Repayment';
       }
-    } else {
-      installmentDescription = 'Weekly EMI Repayment';
+      if (feePaid > 0) {
+        installmentDescription += ` + ₹${feePaid.toLocaleString('en-IN')} Late Fee`;
+      }
     }
 
     return {

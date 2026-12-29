@@ -41,7 +41,8 @@ import { useStore } from '../../../store';
 import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
 import { Consumer, DueStatus, DuesPlan, Payment, PlanType, PlanCategory } from '../../../core/types';
 import { formatCurrency, formatDisplayDate, maskAccount, formatDateOnlyIST } from '../../../core/formatters';
-import { calculateItvSummary } from '../../../core/domain';
+import { calculateLtvSummary } from '../../../core/domain';
+import { MarkPaymentModal } from '../../../components/admin/MarkPaymentModal';
 import {
   adminConsumerFormSchema,
   AdminConsumerFormData,
@@ -101,6 +102,9 @@ export const ConsumerManagementScreen: React.FC = () => {
   // Delete Confirmation Modal State
   const [consumerToDelete, setConsumerToDelete] = useState<any | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Separate Mark Payment Done Modal State
+  const [markPaidTarget, setMarkPaidTarget] = useState<{ consumerId: string; planId: string } | null>(null);
 
   // Feedback Toast
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -240,8 +244,14 @@ export const ConsumerManagementScreen: React.FC = () => {
               ? {
                   ...c,
                   creditLimit: detail.creditLimit !== undefined ? Number(detail.creditLimit) : c.creditLimit,
+                  ltvLimitPercent:
+                    (detail.ltvLimitPercent ?? detail.itvLimitPercent) !== undefined
+                      ? Number(detail.ltvLimitPercent ?? detail.itvLimitPercent)
+                      : c.ltvLimitPercent,
                   itvLimitPercent:
-                    detail.itvLimitPercent !== undefined ? Number(detail.itvLimitPercent) : c.itvLimitPercent,
+                    (detail.ltvLimitPercent ?? detail.itvLimitPercent) !== undefined
+                      ? Number(detail.ltvLimitPercent ?? detail.itvLimitPercent)
+                      : c.itvLimitPercent,
                   cardApproved: detail.cardApproved !== undefined ? detail.cardApproved : c.cardApproved,
                   cardStatus: detail.cardStatus || c.cardStatus,
                   status: detail.status || c.status,
@@ -569,18 +579,22 @@ export const ConsumerManagementScreen: React.FC = () => {
         return;
       }
 
-      // Real-time ITV credit limit enforcement
+      // Real-time LTV credit limit enforcement
       const consumerLimit = Number(targetConsumerForDues.creditLimit) || 0;
       const currentOutstanding = Number(targetConsumerForDues.totalOutstanding) || 0;
       const adjustedOutstanding = editingDuesPlan
         ? Math.max(0, currentOutstanding - (Number(editingDuesPlan.outstandingAmount) || 0))
         : currentOutstanding;
-      const itv = calculateItvSummary(consumerLimit, targetConsumerForDues.itvLimitPercent, adjustedOutstanding);
-      const availableBalance = itv.availableCredit;
+      const ltv = calculateLtvSummary(
+        consumerLimit,
+        targetConsumerForDues.ltvLimitPercent ?? targetConsumerForDues.itvLimitPercent,
+        adjustedOutstanding
+      );
+      const availableBalance = ltv.availableCredit;
 
       if (principal > availableBalance) {
         setDuesFormError(
-          `ITV Purchase Limit exceeded (${itv.itvPercent}% of ₹${consumerLimit.toLocaleString('en-IN')} = ₹${itv.usableLimit.toLocaleString('en-IN')})! Customer's available balance is ${formatCurrency(availableBalance)}, but requested principal is ${formatCurrency(principal)}.`
+          `LTV Purchase Limit exceeded (${ltv.ltvPercent}% of ₹${consumerLimit.toLocaleString('en-IN')} = ₹${ltv.usableLimit.toLocaleString('en-IN')})! Customer's available balance is ${formatCurrency(availableBalance)}, but requested principal is ${formatCurrency(principal)}.`
         );
         return;
       }
@@ -1037,7 +1051,7 @@ export const ConsumerManagementScreen: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* Approved Limit & ITV % */}
+                    {/* Approved Limit & LTV % */}
                     <td className="py-3.5 px-4 font-mono text-zinc-200">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-white text-xs">{formatCurrency(c.creditLimit || 50000)}</span>
@@ -1051,10 +1065,10 @@ export const ConsumerManagementScreen: React.FC = () => {
                         </button>
                       </div>
                       {(() => {
-                        const itv = calculateItvSummary(c.creditLimit || 50000, c.itvLimitPercent, c.totalOutstanding || 0);
+                        const ltv = calculateLtvSummary(c.creditLimit || 50000, c.ltvLimitPercent ?? c.itvLimitPercent, c.totalOutstanding || 0);
                         return (
                           <span className="block text-[10px] text-sky-300 mt-0.5">
-                            ITV: {itv.itvPercent}% ({formatCurrency(itv.usableLimit)})
+                            LTV: {ltv.ltvPercent}% ({formatCurrency(ltv.usableLimit)})
                           </span>
                         );
                       })()}
@@ -1068,9 +1082,9 @@ export const ConsumerManagementScreen: React.FC = () => {
                     {/* Available to Borrow */}
                     <td className="py-3.5 px-4 font-sans">
                       {(() => {
-                        const itv = calculateItvSummary(c.creditLimit || 50000, c.itvLimitPercent, c.totalOutstanding || 0);
-                        const available = itv.availableCredit;
-                        const availPct = Math.max(0, 100 - itv.usagePercent);
+                        const ltv = calculateLtvSummary(c.creditLimit || 50000, c.ltvLimitPercent ?? c.itvLimitPercent, c.totalOutstanding || 0);
+                        const available = ltv.availableCredit;
+                        const availPct = Math.max(0, 100 - ltv.usagePercent);
                         return (
                           <div>
                             <div className="flex items-center gap-1.5">
@@ -1529,12 +1543,16 @@ export const ConsumerManagementScreen: React.FC = () => {
               const adjustedOutstanding = editingDuesPlan
                 ? Math.max(0, consumerOutstanding - (Number(editingDuesPlan.outstandingAmount) || 0))
                 : consumerOutstanding;
-              const itv = calculateItvSummary(consumerCreditLimit, targetConsumerForDues.itvLimitPercent, adjustedOutstanding);
-              const availableCredit = itv.availableCredit;
+              const ltv = calculateLtvSummary(
+                consumerCreditLimit,
+                targetConsumerForDues.ltvLimitPercent ?? targetConsumerForDues.itvLimitPercent,
+                adjustedOutstanding
+              );
+              const availableCredit = ltv.availableCredit;
               const principalNum = Number(duesPrincipal) || 0;
               const isLimitExceeded = principalNum > availableCredit;
               const shortfall = Math.max(0, principalNum - availableCredit);
-              const recommendedLimit = Math.ceil(((adjustedOutstanding + principalNum) * 100) / itv.itvPercent);
+              const recommendedLimit = Math.ceil(((adjustedOutstanding + principalNum) * 100) / ltv.ltvPercent);
 
               return (
                 <div className="space-y-3">
@@ -2072,8 +2090,12 @@ export const ConsumerManagementScreen: React.FC = () => {
               const adjustedOutstanding = editingDuesPlan
                 ? Math.max(0, consumerOutstanding - (Number(editingDuesPlan.outstandingAmount) || 0))
                 : consumerOutstanding;
-              const itv = calculateItvSummary(consumerCreditLimit, targetConsumerForDues.itvLimitPercent, adjustedOutstanding);
-              const availableCredit = itv.availableCredit;
+              const ltv = calculateLtvSummary(
+                consumerCreditLimit,
+                targetConsumerForDues.ltvLimitPercent ?? targetConsumerForDues.itvLimitPercent,
+                adjustedOutstanding
+              );
+              const availableCredit = ltv.availableCredit;
               const principalNum = Number(duesPrincipal) || 0;
               const isLimitExceeded = principalNum > availableCredit;
               const isSuspended =
@@ -2423,8 +2445,19 @@ export const ConsumerManagementScreen: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* Direct Edit and Delete Buttons for this specific EMI plan */}
+                        {/* Direct Mark Paid, Edit and Delete Buttons for this specific EMI plan */}
                         <div className="flex items-center gap-1.5 pl-2 border-l border-zinc-800">
+                          {p.status === 'active' && p.outstandingAmount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setMarkPaidTarget({ consumerId: viewingConsumer.id, planId: p.id })}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
+                              title="Mark payment as done for this plan"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Mark Paid</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditDues(p, viewingConsumer)}
@@ -2587,6 +2620,21 @@ export const ConsumerManagementScreen: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Searchable Mark Payment Done Modal (with Confirmation) */}
+      <MarkPaymentModal
+        isOpen={!!markPaidTarget}
+        onClose={() => setMarkPaidTarget(null)}
+        consumers={consumers}
+        initialConsumerId={markPaidTarget?.consumerId || ''}
+        initialPlanId={markPaidTarget?.planId || ''}
+        onSuccess={(msg) => {
+          setSuccessToast(msg);
+          setTimeout(() => setSuccessToast(null), 5000);
+          loadData();
+          if (viewingConsumer) openView(viewingConsumer);
+        }}
+      />
     </div>
   );
 };

@@ -141,7 +141,7 @@ export const offlinePaymentFormSchema = z.object({
   consumerId: z.string().min(1, 'Please select a consumer'),
   planId: z.string().min(1, 'Please select the specific dues plan'),
   amount: z.coerce.number().positive('Payment amount must be greater than 0'),
-  mode: z.enum(['CASH', 'CHEQUE', 'BANK_TRANSFER']),
+  mode: z.enum(['CASH', 'UPI', 'CARD', 'CHEQUE', 'BANK_TRANSFER']),
   reference: z.string().trim().min(3, 'Reference / Receipt / Cheque number is required'),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format'),
 });

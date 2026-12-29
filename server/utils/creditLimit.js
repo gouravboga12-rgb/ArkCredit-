@@ -1,8 +1,8 @@
 /**
- * Shared Credit Limit & ITV (Purchase Percentage) calculation helpers.
+ * Shared Credit Limit, LTV (Loan-to-Value Purchase Percentage), and Payment Settlement helpers.
  */
 
-function normalizeItvPercent(value, fallback = 100) {
+function normalizeLtvPercent(value, fallback = 100) {
   if (value === undefined || value === null || value === '') {
     return fallback;
   }
@@ -13,23 +13,23 @@ function normalizeItvPercent(value, fallback = 100) {
   return Math.min(100, Math.max(1, Math.round(num)));
 }
 
-function calculateUsableItvLimit(creditLimit, itvLimitPercent = 100) {
+function calculateUsableLtvLimit(creditLimit, ltvLimitPercent = 100) {
   const limit = Math.max(0, Number(creditLimit) || 0);
-  const pct = normalizeItvPercent(itvLimitPercent, 100);
+  const pct = normalizeLtvPercent(ltvLimitPercent, 100);
   return Math.max(0, Math.round((limit * pct) / 100));
 }
 
-function calculateItvSummary(creditLimit, itvLimitPercent = 100, usedAmount = 0) {
+function calculateLtvSummary(creditLimit, ltvLimitPercent = 100, usedAmount = 0) {
   const cardLimit = Math.max(0, Number(creditLimit) || 0);
-  const itvPercent = normalizeItvPercent(itvLimitPercent, 100);
-  const usableLimit = calculateUsableItvLimit(cardLimit, itvPercent);
+  const ltvPercent = normalizeLtvPercent(ltvLimitPercent, 100);
+  const usableLimit = calculateUsableLtvLimit(cardLimit, ltvPercent);
   const used = Math.max(0, Number(usedAmount) || 0);
   const availableCredit = Math.max(0, usableLimit - used);
   const usagePercent = usableLimit > 0 ? Math.min(100, Math.round((used / usableLimit) * 100)) : 0;
 
   return {
     cardLimit,
-    itvPercent,
+    ltvPercent,
     usableLimit,
     usedAmount: used,
     availableCredit,
@@ -37,8 +37,72 @@ function calculateItvSummary(creditLimit, itvLimitPercent = 100, usedAmount = 0)
   };
 }
 
+/**
+ * Settles a payment against a DuesPlan document by paying pending late payment fees first,
+ * then crediting the remainder toward EMI principal / remaining weeks without balance drift.
+ */
+function applyPaymentToPlanDoc(plan, paidAmount) {
+  const numAmount = Math.max(0, Number(paidAmount) || 0);
+  const pendingLateFee = Math.max(0, Number(plan.overdueAmount) || 0);
+  const lateFeePaid = Math.min(numAmount, pendingLateFee);
+  const newOverdueAmount = Math.max(0, pendingLateFee - lateFeePaid);
+  const emiCredit = Math.max(0, numAmount - lateFeePaid);
+
+  const currentOutstanding = Math.max(0, Number(plan.outstandingAmount) || 0);
+  const actualEmiApplied = Math.min(currentOutstanding, emiCredit);
+  const newOutstanding = Math.max(0, currentOutstanding - actualEmiApplied);
+
+  const totalEmis = Math.max(1, Number(plan.totalEmis) || 4);
+  const prevRemaining = Math.max(1, Number(plan.remainingEmis) || 1);
+  const emiAmt = Number(plan.emiAmount) > 0 ? Number(plan.emiAmount) : (actualEmiApplied || numAmount || 1);
+
+  let emisCovered = 0;
+  if (newOutstanding === 0) {
+    emisCovered = prevRemaining;
+  } else if (actualEmiApplied > 0) {
+    emisCovered = Math.min(prevRemaining, Math.floor((actualEmiApplied + 1) / emiAmt));
+  }
+
+  const newRemainingEmis = Math.max(0, prevRemaining - emisCovered);
+  const isCompleted = newOutstanding === 0 || newRemainingEmis === 0;
+
+  let nextEmiDate = plan.nextEmiDate || '';
+  if (isCompleted) {
+    nextEmiDate = '';
+  } else if (emisCovered > 0) {
+    const paidCount = Math.max(0, totalEmis - newRemainingEmis);
+    const baseDateStr =
+      plan.firstEmiDate ||
+      plan.startDate ||
+      (plan.createdAt ? String(plan.createdAt).split('T')[0] : '2026-11-02');
+    const base = new Date(baseDateStr);
+    const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
+    const nextDate = new Date(validBase);
+    nextDate.setDate(validBase.getDate() + 7 * paidCount);
+    nextEmiDate = nextDate.toISOString().split('T')[0];
+  }
+
+  return {
+    lateFeePaid,
+    emiAmountApplied: actualEmiApplied,
+    emisCovered,
+    newOverdueAmount: isCompleted ? 0 : newOverdueAmount,
+    newOutstanding: isCompleted ? 0 : newOutstanding,
+    newRemainingEmis: isCompleted ? 0 : newRemainingEmis,
+    newStatus: isCompleted ? 'completed' : 'active',
+    nextEmiDate,
+    missedWeeks: isCompleted || emisCovered > 0 ? 0 : Number(plan.missedWeeks) || 0,
+    missedMonths: isCompleted || emisCovered > 0 ? 0 : Number(plan.missedMonths) || 0,
+  };
+}
+
 module.exports = {
-  normalizeItvPercent,
-  calculateUsableItvLimit,
-  calculateItvSummary,
+  normalizeLtvPercent,
+  calculateUsableLtvLimit,
+  calculateLtvSummary,
+  applyPaymentToPlanDoc,
+  // Backward-compatible aliases
+  normalizeItvPercent: normalizeLtvPercent,
+  calculateUsableItvLimit: calculateUsableLtvLimit,
+  calculateItvSummary: calculateLtvSummary,
 };

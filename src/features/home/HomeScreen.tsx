@@ -24,7 +24,7 @@ import { useStore } from '../../store';
 import { consumerApi } from '../../core/api';
 import { DuesPlan, Payment, Consumer, AppNotification, CardRequest } from '../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../core/formatters';
-import { calculatePlanOverdue, calculateItvSummary, normalizeItvPercent } from '../../core/domain';
+import { calculatePlanOverdue, calculateLtvSummary, normalizeLtvPercent } from '../../core/domain';
 import { AkrLogo } from '../../assets/logo';
 import {
   AmountCard,
@@ -111,6 +111,7 @@ export const HomeScreen: React.FC = () => {
 
   const [duesData, setDuesData] = useState<{
     creditLimit?: number;
+    ltvLimitPercent?: number;
     itvLimitPercent?: number;
     usableCreditLimit?: number;
     availableCredit?: number;
@@ -130,10 +131,14 @@ export const HomeScreen: React.FC = () => {
         ? consumer.creditLimit
         : (approvedLimit && approvedLimit > 0 ? approvedLimit : 50000);
 
-  const effectiveItvPercent = normalizeItvPercent(
-    duesData?.itvLimitPercent ??
+  const effectiveLtvPercent = normalizeLtvPercent(
+    duesData?.ltvLimitPercent ??
+      duesData?.itvLimitPercent ??
+      consumer?.ltvLimitPercent ??
       consumer?.itvLimitPercent ??
+      approvedCardRequest?.ltvLimitPercent ??
       approvedCardRequest?.itvLimitPercent ??
+      userCardRequest?.ltvLimitPercent ??
       userCardRequest?.itvLimitPercent,
     100
   );
@@ -248,7 +253,11 @@ export const HomeScreen: React.FC = () => {
 
       const updates: Partial<Consumer> = {};
       if (detail.creditLimit !== undefined) updates.creditLimit = Number(detail.creditLimit);
-      if (detail.itvLimitPercent !== undefined) updates.itvLimitPercent = Number(detail.itvLimitPercent);
+      const nextLtv = detail.ltvLimitPercent ?? detail.itvLimitPercent;
+      if (nextLtv !== undefined) {
+        updates.ltvLimitPercent = Number(nextLtv);
+        updates.itvLimitPercent = Number(nextLtv);
+      }
       if (detail.cardStatus) updates.cardStatus = detail.cardStatus;
       if (detail.cardApproved !== undefined) updates.cardApproved = detail.cardApproved;
       if (detail.status) updates.status = detail.status;
@@ -453,8 +462,8 @@ export const HomeScreen: React.FC = () => {
 
         {/* Approved EMI Privilege Card & Borrowing Capacity Widget */}
         {isCardApproved && !loading && (() => {
-          const itv = calculateItvSummary(effectiveCreditLimit, effectiveItvPercent, duesData?.totalOutstanding || 0);
-          const usedPct = itv.usagePercent;
+          const ltv = calculateLtvSummary(effectiveCreditLimit, effectiveLtvPercent, duesData?.totalOutstanding || 0);
+          const usedPct = ltv.usagePercent;
           const availPct = Math.max(0, 100 - usedPct);
           return (
             <div
@@ -469,7 +478,7 @@ export const HomeScreen: React.FC = () => {
                   <span className="text-xs font-bold text-white tracking-wide">AKR EMI Card Borrowing Limit</span>
                 </div>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1">
-                  ITV Limit: {itv.itvPercent}%
+                  LTV Limit: {ltv.ltvPercent}%
                 </span>
               </div>
 
@@ -477,10 +486,10 @@ export const HomeScreen: React.FC = () => {
                 <div>
                   <span className="text-[9px] uppercase tracking-wider text-emerald-400 font-bold block">Can Borrow</span>
                   <span className="text-sm sm:text-base font-extrabold text-emerald-400 font-sans">
-                    {formatCurrency(itv.availableCredit)}
+                    {formatCurrency(ltv.availableCredit)}
                   </span>
                   <span className="text-[9px] text-sky-300 font-mono block">
-                    Cap: {formatCurrency(itv.usableLimit)}
+                    Cap: {formatCurrency(ltv.usableLimit)}
                   </span>
                 </div>
                 <div className="border-x border-zinc-800/80 px-2 text-center">
@@ -506,7 +515,7 @@ export const HomeScreen: React.FC = () => {
                   />
                 </div>
                 <div className="flex items-center justify-between text-[9px] text-zinc-400 pt-0.5">
-                  <span>{usedPct}% Usage (of ITV Cap)</span>
+                  <span>{usedPct}% Usage (of LTV Cap)</span>
                   <span className="text-emerald-400 font-semibold">{availPct}% available to spend</span>
                 </div>
               </div>

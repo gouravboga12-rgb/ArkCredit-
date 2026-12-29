@@ -1,42 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
 import * as XLSX from 'xlsx';
 import {
-  IndianRupee,
   Search,
   Filter,
   Download,
   Plus,
-  AlertCircle,
   CheckCircle,
-  FileSpreadsheet,
-  Clock,
-  Calendar,
 } from 'lucide-react';
 import { adminApi } from '../../../core/api';
-import { useStore } from '../../../store';
-import { broadcastLocalRealtimeEvent } from '../../../core/realtime/socket';
-import { Payment, PaymentMode, DuesPlan, Consumer } from '../../../core/types';
+import { Consumer } from '../../../core/types';
 import { formatCurrency, formatDisplayDate } from '../../../core/formatters';
 import {
-  offlinePaymentFormSchema,
-  OfflinePaymentFormData,
-} from '../../../core/validation';
-import {
   StatusBadge,
-  Modal,
-  InputField,
-  GoldButton,
-  OutlineGoldButton,
   Skeleton,
 } from '../../../components/ui';
+import { MarkPaymentModal } from '../../../components/admin/MarkPaymentModal';
 
 export const PaymentsScreen: React.FC = () => {
   const [payments, setPayments] = useState<any[]>([]);
   const [consumers, setConsumers] = useState<Consumer[]>([]);
-  const [consumerPlans, setConsumerPlans] = useState<DuesPlan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -44,24 +28,8 @@ export const PaymentsScreen: React.FC = () => {
   const [modeFilter, setModeFilter] = useState('all');
   const [consumerFilter, setConsumerFilter] = useState('all');
 
-  // Offline Payment Modal
+  // Offline / Separate Mark Payment Modal
   const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false);
-  const [selectedOfflineConsumer, setSelectedOfflineConsumer] = useState<string>('');
-  const [offlineFormError, setOfflineFormError] = useState<string | null>(null);
-
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    reset,
-    formState: { errors, isSubmitting },
-  } = useForm<OfflinePaymentFormData>({
-    resolver: zodResolver(offlinePaymentFormSchema),
-    defaultValues: {
-      mode: 'CASH',
-      date: new Date().toISOString().slice(0, 10),
-    },
-  });
 
   const loadData = async () => {
     try {
@@ -91,45 +59,6 @@ export const PaymentsScreen: React.FC = () => {
       window.removeEventListener('akr_payment_realtime_update', handleRealtimePayment);
     };
   }, []);
-
-  const handleConsumerChangeForOffline = async (cId: string) => {
-    setSelectedOfflineConsumer(cId);
-    setValue('consumerId', cId);
-    if (cId) {
-      try {
-        const dues = await adminApi.getConsumerDues(cId);
-        const active = dues.filter((d) => d.status === 'active');
-        setConsumerPlans(active);
-        if (active.length > 0) {
-          setValue('planId', active[0].id);
-          setValue('amount', active[0].emiAmount || active[0].outstandingAmount);
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    } else {
-      setConsumerPlans([]);
-    }
-  };
-
-  const handleRecordOfflinePayment = async (data: OfflinePaymentFormData) => {
-    try {
-      setOfflineFormError(null);
-      await adminApi.recordOfflinePayment(data);
-      setIsOfflineModalOpen(false);
-      reset();
-      loadData();
-      broadcastLocalRealtimeEvent('PAYMENT_RECEIVED', {
-        consumerId: data.consumerId,
-        amount: data.amount,
-      });
-      broadcastLocalRealtimeEvent('DUES_UPDATED', {
-        consumerId: data.consumerId,
-      });
-    } catch (err: any) {
-      setOfflineFormError(err.message || 'Failed to record offline payment');
-    }
-  };
 
   const handleExportExcel = () => {
     const exportData = filtered.map((p) => ({
@@ -191,20 +120,21 @@ export const PaymentsScreen: React.FC = () => {
           </button>
 
           <button
-            onClick={() => {
-              reset();
-              setSelectedOfflineConsumer('');
-              setConsumerPlans([]);
-              setOfflineFormError(null);
-              setIsOfflineModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-akr-gold text-black hover:brightness-105 shadow-gold-glow transition-all"
+            onClick={() => setIsOfflineModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-akr-gold text-black hover:brightness-105 shadow-gold-glow transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            <span>Record Offline Payment</span>
+            <span>Mark Payment Done (Offline)</span>
           </button>
         </div>
       </div>
+
+      {toastMsg && (
+        <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2">
+          <CheckCircle className="w-4 h-4 flex-shrink-0 text-emerald-400" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
 
       {/* Filters Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -372,107 +302,17 @@ export const PaymentsScreen: React.FC = () => {
         </>
       )}
 
-      {/* Record Offline Payment Modal */}
-      <Modal
+      {/* Searchable Mark Payment Done Modal (with Confirmation) */}
+      <MarkPaymentModal
         isOpen={isOfflineModalOpen}
         onClose={() => setIsOfflineModalOpen(false)}
-        title="Record Offline Payment (Branch / Cash / Cheque)"
-      >
-        <form onSubmit={handleSubmit(handleRecordOfflinePayment)} className="space-y-3.5 text-left">
-          {offlineFormError && (
-            <div className="p-3 rounded-xl bg-red-950/60 border border-red-800/60 text-xs text-red-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <span>{offlineFormError}</span>
-            </div>
-          )}
-
-          {/* Consumer Selection */}
-          <div>
-            <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">
-              Select Consumer *
-            </label>
-            <select
-              value={selectedOfflineConsumer}
-              onChange={(e) => handleConsumerChangeForOffline(e.target.value)}
-              className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl p-2.5 text-xs outline-none focus:border-akr-gold"
-            >
-              <option value="">-- Choose Consumer --</option>
-              {consumers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.accountNumber})
-                </option>
-              ))}
-            </select>
-            {errors.consumerId && (
-              <p className="text-xs text-red-400 mt-1">{errors.consumerId.message}</p>
-            )}
-          </div>
-
-          {/* Plan Selection (Required per brief) */}
-          <div>
-            <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">
-              Target Dues Plan *
-            </label>
-            <select
-              {...register('planId')}
-              className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl p-2.5 text-xs outline-none focus:border-akr-gold"
-            >
-              <option value="">-- Choose Dues Plan --</option>
-              {consumerPlans.map((dp) => (
-                <option key={dp.id} value={dp.id}>
-                  {dp.title} (Outstanding: {formatCurrency(dp.outstandingAmount)} • EMI: {formatCurrency(dp.emiAmount)})
-                </option>
-              ))}
-            </select>
-            {errors.planId && (
-              <p className="text-xs text-red-400 mt-1">{errors.planId.message}</p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <InputField
-              label="Amount Paid (₹) *"
-              type="number"
-              error={errors.amount?.message}
-              {...register('amount')}
-            />
-
-            <div>
-              <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">
-                Offline Mode *
-              </label>
-              <select
-                {...register('mode')}
-                className="w-full bg-[#18181B] border border-zinc-700 text-white rounded-xl p-2.5 text-xs outline-none focus:border-akr-gold"
-              >
-                <option value="CASH">Cash Receipt</option>
-                <option value="CHEQUE">Cheque</option>
-                <option value="BANK_TRANSFER">Direct Bank Transfer</option>
-              </select>
-            </div>
-          </div>
-
-          <InputField
-            label="Reference / Cheque # / Deposit Receipt *"
-            placeholder="e.g. CASH-REC-9941"
-            error={errors.reference?.message}
-            {...register('reference')}
-          />
-
-          <InputField
-            label="Payment Date *"
-            type="date"
-            error={errors.date?.message}
-            {...register('date')}
-          />
-
-          <div className="pt-3">
-            <GoldButton type="submit" isLoading={isSubmitting}>
-              Apply & Credit Offline Payment
-            </GoldButton>
-          </div>
-        </form>
-      </Modal>
+        consumers={consumers}
+        onSuccess={(msg) => {
+          setToastMsg(msg);
+          setTimeout(() => setToastMsg(null), 5000);
+          loadData();
+        }}
+      />
     </div>
   );
 };
