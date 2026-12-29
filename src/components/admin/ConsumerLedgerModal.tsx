@@ -96,7 +96,8 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
   const [toDate, setToDate] = useState<string>(() => getShiftedISTDateKey(0));
   const [onlyWithFilteredPayments, setOnlyWithFilteredPayments] = useState(false);
 
-  // Expanded weekly schedule map per planId
+  // Expanded ledger cards & weekly schedule maps per planId
+  const [expandedPlans, setExpandedPlans] = useState<Record<string, boolean>>({});
   const [expandedSchedules, setExpandedSchedules] = useState<Record<string, boolean>>({});
 
   const loadLedger = useCallback(async () => {
@@ -119,6 +120,8 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
       setPlanSearch('');
       setDatePreset('all');
       setOnlyWithFilteredPayments(false);
+      setExpandedPlans({});
+      setExpandedSchedules({});
       loadLedger();
     } else if (!isOpen) {
       setLedger(null);
@@ -538,8 +541,36 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
               No EMI plans match the active filter.
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
+              {filteredPlans.length > 1 && (
+                <div className="flex items-center justify-between px-1 text-[11px]">
+                  <span className="text-zinc-400">
+                    Showing <strong className="text-white">{filteredPlans.length}</strong> EMI plan(s) — tap{' '}
+                    <strong className="text-akr-gold">View More</strong> on any card to inspect payment records
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allExpanded = filteredPlans.every((p) => expandedPlans[p.id]);
+                      if (allExpanded) {
+                        setExpandedPlans({});
+                      } else {
+                        const next: Record<string, boolean> = {};
+                        filteredPlans.forEach((p) => {
+                          next[p.id] = true;
+                        });
+                        setExpandedPlans(next);
+                      }
+                    }}
+                    className="text-akr-gold hover:underline font-semibold cursor-pointer shrink-0 ml-2"
+                  >
+                    {filteredPlans.every((p) => expandedPlans[p.id]) ? 'Collapse All' : 'Expand All'}
+                  </button>
+                </div>
+              )}
+
               {filteredPlans.map((plan) => {
+                const isPlanExpanded = !!expandedPlans[plan.id];
                 const completed = isPlanCompleted(plan);
                 const overdueInfo = calculatePlanOverdue(plan);
                 const totalEmis = Math.max(1, Number(plan.totalEmis) || 4);
@@ -604,7 +635,7 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
                     }`}
                   >
                     {/* Plan Header */}
-                    <div className="p-3.5 sm:p-4 border-b border-zinc-800/80 space-y-3">
+                    <div className={`p-3.5 sm:p-4 space-y-3 ${isPlanExpanded ? 'border-b border-zinc-800/80' : ''}`}>
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -630,16 +661,41 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
                           </p>
                         </div>
 
-                        {!completed && onMarkPaid && (
+                        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                           <button
                             type="button"
-                            onClick={() => onMarkPaid(consumer.id, plan.id)}
-                            className="self-start whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
+                            onClick={() =>
+                              setExpandedPlans((prev) => ({ ...prev, [plan.id]: !prev[plan.id] }))
+                            }
+                            className={`whitespace-nowrap px-3 py-1.5 rounded-lg border font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
+                              isPlanExpanded
+                                ? 'bg-akr-gold text-black border-akr-gold'
+                                : 'bg-[#1E1B13] hover:bg-akr-gold/20 text-akr-gold border-akr-gold/40'
+                            }`}
                           >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Mark Paid</span>
+                            <span>
+                              {isPlanExpanded
+                                ? 'Hide Ledger'
+                                : `View More (${filteredPlanPayments.length})`}
+                            </span>
+                            {isPlanExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
                           </button>
-                        )}
+
+                          {!completed && onMarkPaid && (
+                            <button
+                              type="button"
+                              onClick={() => onMarkPaid(consumer.id, plan.id)}
+                              className="whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Mark Paid</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {/* Plan Numeric Breakdown */}
@@ -700,8 +756,9 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
                       )}
                     </div>
 
-                    {/* Payment Records For This Plan */}
-                    <div className="p-3.5 sm:p-4 space-y-2.5">
+                    {/* Payment Records For This Plan (Shown on Expand) */}
+                    {isPlanExpanded && (
+                      <div className="p-3.5 sm:p-4 space-y-2.5">
                       <div className="flex items-center justify-between flex-wrap gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
                           Payment Records ({filteredPlanPayments.length}
@@ -845,6 +902,7 @@ export const ConsumerLedgerModal: React.FC<ConsumerLedgerModalProps> = ({
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               })}
