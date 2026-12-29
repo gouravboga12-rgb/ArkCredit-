@@ -15,6 +15,7 @@ import {
   X,
   User,
   UserCheck,
+  Ban,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import { adminAuthService } from '../../services/adminAuthService';
@@ -23,8 +24,23 @@ import { AkrLogo } from '../../assets/logo';
 export const AdminLayout: React.FC = () => {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const adminSession = useStore((state) => state.adminSession);
+  const consumers = useStore((state) => state.consumers || []);
   const cardRequests = useStore((state) => state.cardRequests || []);
   const pendingRequestsCount = cardRequests.filter((r) => r.status === 'pending').length;
+  const suspendedUsersCount = (() => {
+    const ids = new Set<string>();
+    consumers.forEach((c) => {
+      if (c.cardStatus === 'suspended' || c.status === 'blocked' || c.status === 'inactive') {
+        ids.add(c.id);
+      }
+    });
+    cardRequests.forEach((r) => {
+      if (r.status === 'suspended' && (!r.consumerId || !ids.has(r.consumerId))) {
+        ids.add(r.consumerId || r.id);
+      }
+    });
+    return ids.size;
+  })();
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -85,6 +101,13 @@ export const AdminLayout: React.FC = () => {
       path: '/admin/users',
       icon: UserCheck,
       superOnly: false,
+    },
+    {
+      label: 'Suspended Users',
+      path: '/admin/suspended-users',
+      icon: Ban,
+      superOnly: false,
+      badge: suspendedUsersCount,
     },
     {
       label: 'Activity Log',

@@ -22,6 +22,7 @@ import {
   CibilReport,
   GoogleCheckResponse,
   RegisteredUser,
+  SuspendedUserRecord,
 } from '../types';
 
 export class ApiClientError extends Error {
@@ -545,6 +546,39 @@ export const adminApi = {
       {
         method: 'POST',
         body: JSON.stringify({ customMessage }),
+      },
+      'admin'
+    ),
+
+  // Suspended Users Management
+  getSuspendedUsers: () => request<SuspendedUserRecord[]>('/admin/suspended-users', {}, 'admin'),
+
+  reactivateSuspendedUser: (
+    id: string,
+    data: {
+      fullName?: string;
+      phone?: string;
+      email?: string;
+      address?: string;
+      dateOfBirth?: string;
+      panNumber?: string;
+      aadharNumber?: string;
+      creditLimit: number;
+      ltvLimitPercent: number;
+      remarks?: string;
+      adminName?: string;
+    }
+  ) =>
+    request<{
+      success: boolean;
+      message?: string;
+      consumer?: Consumer;
+      cardRequest?: CardRequest;
+    }>(
+      `/admin/suspended-users/${id}/reactivate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
       },
       'admin'
     ),

@@ -351,7 +351,7 @@ export const ConsumerManagementScreen: React.FC = () => {
   const openAddDues = (c: any) => {
     if (c.cardStatus === 'suspended') {
       alert(
-        `Privilege Card for ${c.name} is currently SUSPENDED!\n\nNew EMI plans cannot be assigned while this customer's card is suspended. Please go to Privilege Card Requests to reactivate the card first.`
+        `Privilege Card for ${c.name} is currently SUSPENDED!\n\nNew EMI plans cannot be assigned while this customer's card is suspended. Please go to "Suspended Users" to review details and reactivate the card first.`
       );
       return;
     }
@@ -1124,13 +1124,15 @@ export const ConsumerManagementScreen: React.FC = () => {
                           {c.activePlansCount} {c.activePlansCount === 1 ? 'plan' : 'plans'}
                         </button>
                         {c.cardStatus === 'suspended' ? (
-                          <span
-                            className="px-2 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-amber-400 text-[10px] font-bold flex items-center gap-1 cursor-not-allowed"
-                            title="Privilege Card Suspended: New EMI plans blocked"
+                          <button
+                            type="button"
+                            onClick={() => navigate('/admin/suspended-users')}
+                            className="px-2 py-0.5 rounded bg-zinc-800/80 hover:bg-amber-500/20 border border-amber-500/40 text-amber-400 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Privilege Card Suspended — Click to review & reactivate in Suspended Users"
                           >
                             <Ban className="w-3 h-3 text-amber-400" />
-                            <span>Suspended</span>
-                          </span>
+                            <span>Suspended · Reactivate</span>
+                          </button>
                         ) : (
                           <button
                             type="button"
@@ -1340,10 +1342,15 @@ export const ConsumerManagementScreen: React.FC = () => {
                   <span className="text-[11px] text-zinc-400 font-mono">{c.mobile}</span>
                   <div className="flex items-center gap-1.5">
                     {c.cardStatus === 'suspended' ? (
-                      <span className="px-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-amber-400 text-xs font-bold flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/admin/suspended-users')}
+                        className="px-2 py-1 rounded bg-zinc-800 hover:bg-amber-500/20 border border-amber-500/40 text-amber-400 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        title="Open Suspended Users page to reactivate"
+                      >
                         <Ban className="w-3 h-3 text-amber-400" />
-                        Suspended
-                      </span>
+                        Reactivate
+                      </button>
                     ) : (
                       <button
                         onClick={() => openAddDues(c)}
@@ -1564,7 +1571,7 @@ export const ConsumerManagementScreen: React.FC = () => {
                         <h5 className="font-bold text-white text-sm">Privilege Card Currently Suspended</h5>
                       </div>
                       <p className="text-amber-200/90 text-[11px] leading-relaxed">
-                        This customer's Privilege Card has been suspended by store administration. Creating or assigning new EMI plans is <strong>completely blocked</strong> until the card is reactivated under "Privilege Card Requests".
+                        This customer's Privilege Card has been suspended by store administration. Creating or assigning new EMI plans is <strong>completely blocked</strong> until the card is reactivated under "Suspended Users".
                       </p>
                     </div>
                   )}

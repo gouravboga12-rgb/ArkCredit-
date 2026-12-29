@@ -18,6 +18,7 @@ import {
   ChevronRight,
   ExternalLink,
   BellRing,
+  Ban,
 } from 'lucide-react';
 import { adminApi } from '../../../core/api';
 import { RegisteredUser } from '../../../core/types';
@@ -30,7 +31,7 @@ export const UsersScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'not_applied' | 'pending' | 'approved' | 'rejected'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'not_applied' | 'pending' | 'approved' | 'suspended' | 'rejected'>('all');
 
   // Invite modal state
   const [selectedUserForInvite, setSelectedUserForInvite] = useState<RegisteredUser | null>(null);
@@ -65,15 +66,20 @@ export const UsersScreen: React.FC = () => {
     loadUsers(true);
   }, []);
 
+  const isUserSuspended = (u: RegisteredUser) =>
+    u.cardStatus === 'suspended' || u.status === 'blocked' || u.status === 'inactive';
+
   // Filtered users calculation
   const filteredUsers = useMemo(() => {
     return users.filter((u) => {
+      const suspended = isUserSuspended(u);
       // 1. Status Filter
       if (statusFilter !== 'all') {
-        if (statusFilter === 'not_applied' && u.cardStatus !== 'not_applied') return false;
-        if (statusFilter === 'pending' && u.cardStatus !== 'pending') return false;
-        if (statusFilter === 'approved' && u.cardStatus !== 'approved' && !u.cardApproved) return false;
-        if (statusFilter === 'rejected' && u.cardStatus !== 'rejected') return false;
+        if (statusFilter === 'suspended' && !suspended) return false;
+        if (statusFilter === 'not_applied' && (suspended || u.cardStatus !== 'not_applied' || u.cardApproved)) return false;
+        if (statusFilter === 'pending' && (suspended || u.cardStatus !== 'pending' || u.cardApproved)) return false;
+        if (statusFilter === 'approved' && (suspended || (u.cardStatus !== 'approved' && !u.cardApproved))) return false;
+        if (statusFilter === 'rejected' && (suspended || u.cardStatus !== 'rejected')) return false;
       }
 
       // 2. Search Query
@@ -95,10 +101,11 @@ export const UsersScreen: React.FC = () => {
   // Aggregate stats
   const stats = useMemo(() => {
     const total = users.length;
-    const notApplied = users.filter((u) => u.cardStatus === 'not_applied' && !u.cardApproved).length;
-    const pending = users.filter((u) => u.cardStatus === 'pending' && !u.cardApproved).length;
-    const approved = users.filter((u) => u.cardStatus === 'approved' || u.cardApproved).length;
-    return { total, notApplied, pending, approved };
+    const suspended = users.filter((u) => isUserSuspended(u)).length;
+    const notApplied = users.filter((u) => !isUserSuspended(u) && u.cardStatus === 'not_applied' && !u.cardApproved).length;
+    const pending = users.filter((u) => !isUserSuspended(u) && u.cardStatus === 'pending' && !u.cardApproved).length;
+    const approved = users.filter((u) => !isUserSuspended(u) && (u.cardStatus === 'approved' || u.cardApproved)).length;
+    return { total, suspended, notApplied, pending, approved };
   }, [users]);
 
   // Open invite modal
@@ -266,6 +273,7 @@ export const UsersScreen: React.FC = () => {
             { id: 'not_applied', label: `Not Applied (${stats.notApplied})` },
             { id: 'pending', label: `In Review (${stats.pending})` },
             { id: 'approved', label: `Approved (${stats.approved})` },
+            { id: 'suspended', label: `Suspended (${stats.suspended})` },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -307,9 +315,11 @@ export const UsersScreen: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-zinc-800/80">
                   {filteredUsers.map((user) => {
-                    const isApproved = user.cardStatus === 'approved' || user.cardApproved;
-                    const isPending = user.cardStatus === 'pending';
-                    const isNotApplied = !isApproved && !isPending;
+                    const isSuspended = isUserSuspended(user);
+                    const isRejected = !isSuspended && user.cardStatus === 'rejected';
+                    const isApproved = !isSuspended && (user.cardStatus === 'approved' || user.cardApproved);
+                    const isPending = !isSuspended && !isApproved && user.cardStatus === 'pending';
+                    const isNotApplied = !isSuspended && !isRejected && !isApproved && !isPending;
 
                     return (
                       <tr key={user.id} className="hover:bg-zinc-800/40 transition-colors">
@@ -363,7 +373,17 @@ export const UsersScreen: React.FC = () => {
 
                         {/* EMI Card Status Badge */}
                         <td className="py-3 px-4">
-                          {isApproved ? (
+                          {isSuspended ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-950/80 text-red-300 border border-red-700/60">
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Card Suspended</span>
+                            </span>
+                          ) : isRejected ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-zinc-900 text-red-400 border border-red-800/50">
+                              <AlertCircle className="w-3.5 h-3.5" />
+                              <span>Card Rejected</span>
+                            </span>
+                          ) : isApproved ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-700/60">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               <span>Card Active</span>
@@ -386,7 +406,23 @@ export const UsersScreen: React.FC = () => {
 
                         {/* Action Column */}
                         <td className="py-3 px-4 text-right">
-                          {isNotApplied ? (
+                          {isSuspended ? (
+                            <button
+                              onClick={() => navigate('/admin/suspended-users')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-bold transition-colors"
+                            >
+                              <span>Manage / Reactivate</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          ) : isRejected ? (
+                            <button
+                              onClick={() => navigate('/admin/card-requests')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-red-300 border border-red-500/30 text-xs font-semibold transition-colors"
+                            >
+                              <span>Review Rejected</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          ) : isNotApplied ? (
                             <div className="flex items-center justify-end gap-2">
                               {user.inviteSent && (
                                 <span className="text-[10px] text-emerald-400 font-medium flex items-center gap-1 mr-1">
@@ -427,9 +463,11 @@ export const UsersScreen: React.FC = () => {
             {/* Mobile / Tablet Card View */}
             <div className="lg:hidden space-y-3">
               {filteredUsers.map((user) => {
-                const isApproved = user.cardStatus === 'approved' || user.cardApproved;
-                const isPending = user.cardStatus === 'pending';
-                const isNotApplied = !isApproved && !isPending;
+                const isSuspended = isUserSuspended(user);
+                const isRejected = !isSuspended && user.cardStatus === 'rejected';
+                const isApproved = !isSuspended && (user.cardStatus === 'approved' || user.cardApproved);
+                const isPending = !isSuspended && !isApproved && user.cardStatus === 'pending';
+                const isNotApplied = !isSuspended && !isRejected && !isApproved && !isPending;
 
                 return (
                   <div
@@ -459,7 +497,15 @@ export const UsersScreen: React.FC = () => {
                       </div>
 
                       {/* Status */}
-                      {isApproved ? (
+                      {isSuspended ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-950 text-red-300 border border-red-700/60">
+                          Card Suspended
+                        </span>
+                      ) : isRejected ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900 text-red-400 border border-red-800/60">
+                          Card Rejected
+                        </span>
+                      ) : isApproved ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
                           Card Active
                         </span>
@@ -491,7 +537,23 @@ export const UsersScreen: React.FC = () => {
 
                     {/* Action */}
                     <div className="pt-2 border-t border-zinc-800/80">
-                      {isNotApplied ? (
+                      {isSuspended ? (
+                        <button
+                          onClick={() => navigate('/admin/suspended-users')}
+                          className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-bold"
+                        >
+                          <span>Manage / Reactivate Card</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : isRejected ? (
+                        <button
+                          onClick={() => navigate('/admin/card-requests')}
+                          className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-zinc-800 text-red-300 border border-red-500/30 text-xs font-semibold"
+                        >
+                          <span>Review in Card Requests</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : isNotApplied ? (
                         <button
                           onClick={() => openInviteModal(user)}
                           className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gradient-to-r from-akr-gold to-amber-300 text-black text-xs font-bold shadow-gold-glow hover:brightness-105 transition-all"

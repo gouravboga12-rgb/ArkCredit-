@@ -1210,4 +1210,364 @@ router.post('/users/:id/send-card-invite', async (req, res) => {
   }
 });
 
+// 13. Suspended Users Management (List + Reactivate with Controlled Edits)
+router.get('/suspended-users', async (req, res) => {
+  try {
+    const [allConsumers, suspendedCardRequests, allPlans] = await Promise.all([
+      Consumer.find({}).lean(),
+      CardRequest.find({}).sort({ createdAt: -1 }).lean(),
+      DuesPlan.find({}).lean(),
+    ]);
+
+    const consumerById = new Map(allConsumers.map((c) => [c.id, c]));
+    const latestReqByConsumerId = new Map();
+    for (const r of suspendedCardRequests) {
+      if (r.consumerId && !latestReqByConsumerId.has(r.consumerId)) {
+        latestReqByConsumerId.set(r.consumerId, r);
+      }
+    }
+
+    const plansByConsumer = new Map();
+    for (const p of allPlans) {
+      const list = plansByConsumer.get(p.consumerId) || [];
+      list.push(enrichPlanWithOverdue(p));
+      plansByConsumer.set(p.consumerId, list);
+    }
+
+    const results = [];
+    const seenConsumerIds = new Set();
+
+    // 1. Any consumer whose card is suspended or account status is blocked/inactive
+    for (const c of allConsumers) {
+      const isSuspendedConsumer =
+        c.cardStatus === 'suspended' || c.status === 'blocked' || c.status === 'inactive';
+      if (!isSuspendedConsumer) continue;
+
+      seenConsumerIds.add(c.id);
+      const cardReq =
+        latestReqByConsumerId.get(c.id) ||
+        suspendedCardRequests.find((r) => r.phone && c.mobile && r.phone === c.mobile) ||
+        null;
+
+      const consumerPlans = plansByConsumer.get(c.id) || [];
+      const activePlans = consumerPlans.filter((p) => p.status !== 'completed' && p.status !== 'closed');
+      const activeOutstanding = activePlans.reduce(
+        (sum, p) => sum + (Number(p.outstandingAmount) || 0),
+        0
+      );
+      const totalOverdueAmount = activePlans.reduce(
+        (sum, p) => sum + (Number(p.overdueAmount) || 0),
+        0
+      );
+      const overduePlansCount = activePlans.filter(
+        (p) =>
+          (Number(p.overdueAmount) || 0) > 0 ||
+          (Number(p.missedWeeks) || 0) > 0 ||
+          (Number(p.missedMonths) || 0) > 0
+      ).length;
+
+      const creditLimit = Math.max(
+        0,
+        Number(c.creditLimit ?? cardReq?.creditLimitApproved ?? 0)
+      );
+      const ltvLimitPercent = normalizeLtvPercent(
+        c.ltvLimitPercent ?? c.itvLimitPercent ?? cardReq?.ltvLimitPercent ?? cardReq?.itvLimitPercent ?? 100,
+        100
+      );
+
+      results.push({
+        id: c.id,
+        consumerId: c.id,
+        cardRequestId: cardReq?.id,
+        referenceNumber: cardReq?.referenceNumber,
+        accountNumber: c.accountNumber,
+        fullName: c.name || cardReq?.fullName || 'Unknown User',
+        phone: c.mobile || cardReq?.phone || '',
+        email: c.email || cardReq?.email || '',
+        address: c.address || cardReq?.address || '',
+        dateOfBirth: cardReq?.dateOfBirth || '',
+        panNumber: cardReq?.panNumber || '',
+        aadharNumber: cardReq?.aadharNumber || '',
+        panDocName: cardReq?.panDocName || '',
+        panDocData: cardReq?.panDocData || '',
+        profileImage: cardReq?.profileImage || c.avatarUrl || '',
+        cibilScore: cardReq?.cibilScore,
+        cibilScoreBand: cardReq?.cibilScoreBand,
+        cibilBureau: cardReq?.cibilBureau,
+        status: c.status || 'blocked',
+        cardStatus: c.cardStatus || 'suspended',
+        creditLimit,
+        ltvLimitPercent,
+        usableCreditLimit: calculateUsableLtvLimit(creditLimit, ltvLimitPercent),
+        totalOutstanding: activeOutstanding,
+        totalOverdueAmount,
+        activePlansCount: activePlans.length,
+        overduePlansCount,
+        plans: consumerPlans,
+        adminRemarks: cardReq?.adminRemarks || '',
+        suspendedAt: cardReq?.updatedAt || c.updatedAt || c.createdAt,
+        createdAt: c.createdAt || cardReq?.createdAt || new Date().toISOString(),
+      });
+    }
+
+    // 2. Fallback: any suspended CardRequest whose consumer wasn't flagged above
+    for (const r of suspendedCardRequests) {
+      if (r.status !== 'suspended') continue;
+      if (r.consumerId && seenConsumerIds.has(r.consumerId)) continue;
+      const linkedConsumer = r.consumerId ? consumerById.get(r.consumerId) : null;
+      if (linkedConsumer && !seenConsumerIds.has(linkedConsumer.id)) {
+        seenConsumerIds.add(linkedConsumer.id);
+      }
+      const consumerPlans = linkedConsumer ? plansByConsumer.get(linkedConsumer.id) || [] : [];
+      const activePlans = consumerPlans.filter((p) => p.status !== 'completed' && p.status !== 'closed');
+      const activeOutstanding = activePlans.reduce(
+        (sum, p) => sum + (Number(p.outstandingAmount) || 0),
+        0
+      );
+      const totalOverdueAmount = activePlans.reduce(
+        (sum, p) => sum + (Number(p.overdueAmount) || 0),
+        0
+      );
+      const creditLimit = Math.max(
+        0,
+        Number(linkedConsumer?.creditLimit ?? r.creditLimitApproved ?? 0)
+      );
+      const ltvLimitPercent = normalizeLtvPercent(
+        linkedConsumer?.ltvLimitPercent ?? r.ltvLimitPercent ?? r.itvLimitPercent ?? 100,
+        100
+      );
+
+      results.push({
+        id: linkedConsumer?.id || r.id,
+        consumerId: linkedConsumer?.id,
+        cardRequestId: r.id,
+        referenceNumber: r.referenceNumber,
+        accountNumber: linkedConsumer?.accountNumber,
+        fullName: linkedConsumer?.name || r.fullName,
+        phone: linkedConsumer?.mobile || r.phone,
+        email: linkedConsumer?.email || r.email || '',
+        address: linkedConsumer?.address || r.address || '',
+        dateOfBirth: r.dateOfBirth || '',
+        panNumber: r.panNumber || '',
+        aadharNumber: r.aadharNumber || '',
+        panDocName: r.panDocName || '',
+        panDocData: r.panDocData || '',
+        profileImage: r.profileImage || linkedConsumer?.avatarUrl || '',
+        cibilScore: r.cibilScore,
+        cibilScoreBand: r.cibilScoreBand,
+        cibilBureau: r.cibilBureau,
+        status: linkedConsumer?.status || 'active',
+        cardStatus: 'suspended',
+        creditLimit,
+        ltvLimitPercent,
+        usableCreditLimit: calculateUsableLtvLimit(creditLimit, ltvLimitPercent),
+        totalOutstanding: activeOutstanding,
+        totalOverdueAmount,
+        activePlansCount: activePlans.length,
+        overduePlansCount: activePlans.filter((p) => (Number(p.overdueAmount) || 0) > 0).length,
+        plans: consumerPlans,
+        adminRemarks: r.adminRemarks || '',
+        suspendedAt: r.updatedAt || linkedConsumer?.updatedAt || r.createdAt,
+        createdAt: linkedConsumer?.createdAt || r.createdAt,
+      });
+    }
+
+    results.sort((a, b) => new Date(b.suspendedAt || b.createdAt) - new Date(a.suspendedAt || a.createdAt));
+    return res.json(results);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/suspended-users/:id/reactivate', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      fullName,
+      phone,
+      email,
+      address,
+      dateOfBirth,
+      panNumber,
+      aadharNumber,
+      creditLimit,
+      ltvLimitPercent,
+      remarks,
+      adminName,
+    } = req.body || {};
+
+    let targetConsumer = await Consumer.findOne({ id });
+    let targetCardRequest = targetConsumer
+      ? await CardRequest.findOne({ consumerId: targetConsumer.id }).sort({ createdAt: -1 })
+      : await CardRequest.findOne({ id });
+
+    if (!targetConsumer && targetCardRequest?.consumerId) {
+      targetConsumer = await Consumer.findOne({ id: targetCardRequest.consumerId });
+    }
+    if (!targetConsumer && targetCardRequest?.phone) {
+      targetConsumer = await Consumer.findOne({ mobile: targetCardRequest.phone });
+    }
+
+    if (!targetConsumer && !targetCardRequest) {
+      return res.status(404).json({ error: 'Suspended user record not found.' });
+    }
+
+    const parsedLimit = Number(creditLimit);
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 0) {
+      return res.status(400).json({ error: 'Valid non-negative credit limit is required.' });
+    }
+
+    const normalizedLtv = normalizeLtvPercent(ltvLimitPercent, 100);
+    const usableLimit = calculateUsableLtvLimit(parsedLimit, normalizedLtv);
+
+    const activePlans = targetConsumer
+      ? await DuesPlan.find({ consumerId: targetConsumer.id, status: { $nin: ['completed', 'closed'] } }).lean()
+      : [];
+    const activeOutstanding = activePlans.reduce(
+      (sum, p) => sum + (Number(p.outstandingAmount) || 0),
+      0
+    );
+
+    if (usableLimit < activeOutstanding) {
+      return res.status(400).json({
+        error: `Usable LTV Limit (₹${usableLimit.toLocaleString('en-IN')}) cannot be less than active unpaid EMI balance (₹${activeOutstanding.toLocaleString('en-IN')}).`,
+      });
+    }
+
+    const nextName = fullName !== undefined ? String(fullName).trim() : (targetConsumer?.name || targetCardRequest?.fullName || '');
+    const nextPhone = phone !== undefined ? String(phone).trim() : (targetConsumer?.mobile || targetCardRequest?.phone || '');
+    const nextEmail = email !== undefined ? String(email).trim().toLowerCase() : (targetConsumer?.email || targetCardRequest?.email || '');
+    const nextAddress = address !== undefined ? String(address).trim() : (targetConsumer?.address || targetCardRequest?.address || '');
+    const nextDob = dateOfBirth !== undefined ? String(dateOfBirth).trim() : (targetCardRequest?.dateOfBirth || '');
+    const nextPan = panNumber !== undefined ? String(panNumber).trim().toUpperCase() : (targetCardRequest?.panNumber || '');
+    const nextAadhar = aadharNumber !== undefined ? String(aadharNumber).trim() : (targetCardRequest?.aadharNumber || '');
+
+    if (!nextName || !nextPhone) {
+      return res.status(400).json({ error: 'Full name and phone number cannot be empty.' });
+    }
+
+    // Duplicate mobile/email check across other accounts
+    if (targetConsumer) {
+      const conflictQuery = [];
+      if (nextPhone && nextPhone !== targetConsumer.mobile) {
+        conflictQuery.push({ mobile: nextPhone });
+      }
+      if (nextEmail && nextEmail !== (targetConsumer.email || '').toLowerCase()) {
+        conflictQuery.push({ email: nextEmail });
+      }
+      if (conflictQuery.length > 0) {
+        const duplicate = await Consumer.findOne({
+          id: { $ne: targetConsumer.id },
+          $or: conflictQuery,
+        }).lean();
+        if (duplicate) {
+          return res.status(409).json({
+            error: `Phone or email already belongs to another customer (${duplicate.name}).`,
+          });
+        }
+      }
+    }
+
+    const changes = [];
+    const prevStatus = targetConsumer?.cardStatus || targetCardRequest?.status || 'suspended';
+    const prevLimit = Number(targetConsumer?.creditLimit ?? targetCardRequest?.creditLimitApproved ?? 0);
+    const prevLtv = normalizeLtvPercent(
+      targetConsumer?.ltvLimitPercent ?? targetCardRequest?.ltvLimitPercent ?? 100,
+      100
+    );
+
+    if (prevLimit !== parsedLimit) changes.push(`Limit: ₹${prevLimit} -> ₹${parsedLimit}`);
+    if (prevLtv !== normalizedLtv) changes.push(`LTV: ${prevLtv}% -> ${normalizedLtv}%`);
+    if (targetConsumer && nextName !== targetConsumer.name) changes.push(`Name updated`);
+    if (targetConsumer && nextPhone !== targetConsumer.mobile) changes.push(`Mobile: ${targetConsumer.mobile} -> ${nextPhone}`);
+    if (targetConsumer && nextEmail !== (targetConsumer.email || '').toLowerCase()) changes.push(`Email updated`);
+    if (targetCardRequest && nextPan && nextPan !== targetCardRequest.panNumber) changes.push(`PAN updated`);
+    if (targetCardRequest && nextAadhar && nextAadhar !== targetCardRequest.aadharNumber) changes.push(`Aadhaar updated`);
+
+    let updatedConsumer = null;
+    if (targetConsumer) {
+      targetConsumer.name = nextName;
+      targetConsumer.mobile = nextPhone;
+      if (nextEmail) targetConsumer.email = nextEmail;
+      targetConsumer.address = nextAddress;
+      targetConsumer.status = 'active';
+      targetConsumer.cardStatus = 'approved';
+      targetConsumer.cardApproved = true;
+      targetConsumer.creditLimit = parsedLimit;
+      targetConsumer.ltvLimitPercent = normalizedLtv;
+      targetConsumer.itvLimitPercent = normalizedLtv;
+      targetConsumer.updatedAt = new Date();
+      await targetConsumer.save();
+      updatedConsumer = targetConsumer.toObject();
+    }
+
+    let updatedCardRequest = null;
+    if (targetCardRequest) {
+      targetCardRequest.fullName = nextName;
+      targetCardRequest.phone = nextPhone;
+      if (nextEmail) targetCardRequest.email = nextEmail;
+      if (nextAddress) targetCardRequest.address = nextAddress;
+      if (nextDob) targetCardRequest.dateOfBirth = nextDob;
+      if (nextPan) targetCardRequest.panNumber = nextPan;
+      if (nextAadhar) targetCardRequest.aadharNumber = nextAadhar;
+      targetCardRequest.status = 'approved';
+      targetCardRequest.creditLimitApproved = parsedLimit;
+      targetCardRequest.ltvLimitPercent = normalizedLtv;
+      targetCardRequest.itvLimitPercent = normalizedLtv;
+      if (remarks !== undefined) {
+        targetCardRequest.adminRemarks = String(remarks).trim();
+      }
+      await targetCardRequest.save();
+      updatedCardRequest = targetCardRequest.toObject();
+    }
+
+    // Clear suspended status on any other matching CardRequest rows for the same consumer
+    if (targetConsumer) {
+      await CardRequest.updateMany(
+        { consumerId: targetConsumer.id, status: 'suspended' },
+        {
+          $set: {
+            status: 'approved',
+            creditLimitApproved: parsedLimit,
+            ltvLimitPercent: normalizedLtv,
+            itvLimitPercent: normalizedLtv,
+          },
+        }
+      );
+    }
+
+    if (updatedConsumer) {
+      emitConsumerUpdated(updatedConsumer);
+      const notif = await AppNotification.create({
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        consumerId: updatedConsumer.id,
+        title: 'AKR Privilege Card Reactivated',
+        message: `Your AKR EMI Privilege Card has been reactivated with a ₹${parsedLimit.toLocaleString('en-IN')} limit (${normalizedLtv}% LTV, usable ₹${usableLimit.toLocaleString('en-IN')}).`,
+        type: 'card_reactivated',
+        read: false,
+        createdAt: new Date().toISOString(),
+      });
+      emitNotification(updatedConsumer.id, notif);
+    }
+
+    await logActivity({
+      adminUser: adminName || 'Admin',
+      action: 'REACTIVATE_SUSPENDED_USER',
+      consumerId: updatedConsumer?.id || id,
+      consumerName: nextName,
+      oldValue: `Status: ${prevStatus} | Limit: ₹${prevLimit} | LTV: ${prevLtv}%`,
+      newValue: `Status: approved | ${changes.length ? changes.join(', ') : `Limit: ₹${parsedLimit}, LTV: ${normalizedLtv}%`}${remarks ? ` | Note: ${remarks}` : ''}`,
+    });
+
+    return res.json({
+      success: true,
+      message: `${nextName}'s card has been reactivated.`,
+      consumer: updatedConsumer,
+      cardRequest: updatedCardRequest,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 module.exports = router;

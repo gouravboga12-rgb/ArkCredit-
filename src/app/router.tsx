@@ -32,6 +32,7 @@ import { PlanTypesScreen } from '../features/admin/plan-types/PlanTypesScreen';
 import { PaymentsScreen } from '../features/admin/payments/PaymentsScreen';
 import { CardManagementScreen } from '../features/admin/cards/CardManagementScreen';
 import { CardRequestsScreen } from '../features/admin/card-requests/CardRequestsScreen';
+import { SuspendedUsersScreen } from '../features/admin/suspended/SuspendedUsersScreen';
 import { AdminNotificationsScreen } from '../features/admin/notifications/AdminNotificationsScreen';
 import { ActivityLogScreen } from '../features/admin/activity-log/ActivityLogScreen';
 
@@ -188,6 +189,10 @@ export const router = createBrowserRouter([
       {
         path: 'card-requests',
         element: <CardRequestsScreen />,
+      },
+      {
+        path: 'suspended-users',
+        element: <SuspendedUsersScreen />,
       },
       {
         path: 'notifications',

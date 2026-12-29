@@ -327,3 +327,37 @@ export interface CardRequest {
   createdAt: string; // ISO string
   updatedAt: string;
 }
+
+export interface SuspendedUserRecord {
+  id: string;
+  consumerId?: string;
+  cardRequestId?: string;
+  referenceNumber?: string;
+  accountNumber?: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  address?: string;
+  dateOfBirth?: string;
+  panNumber?: string;
+  aadharNumber?: string;
+  panDocName?: string;
+  panDocData?: string;
+  profileImage?: string;
+  cibilScore?: number;
+  cibilScoreBand?: string;
+  cibilBureau?: 'crif' | 'transunion';
+  status: 'active' | 'inactive' | 'blocked' | 'pending';
+  cardStatus: string;
+  creditLimit: number;
+  ltvLimitPercent: number;
+  usableCreditLimit: number;
+  totalOutstanding: number;
+  totalOverdueAmount?: number;
+  activePlansCount: number;
+  overduePlansCount: number;
+  plans: DuesPlan[];
+  adminRemarks?: string;
+  suspendedAt?: string;
+  createdAt: string;
+}
