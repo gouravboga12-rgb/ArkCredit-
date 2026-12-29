@@ -376,6 +376,7 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
                             <div className="text-[10px] text-zinc-400 mt-0.5 font-mono">
                               EMI: {formatCurrency(dp.emiAmount)}/wk • Remaining: {dp.remainingEmis}/{dp.totalEmis} wks
                               {dp.nextEmiDate ? ` • Next Due: ${formatDisplayDate(dp.nextEmiDate)}` : ''}
+                              {Number(dp.partialEmiPaid) > 0 ? ` • Paid Partially: ${formatCurrency(dp.partialEmiPaid)}` : ''}
                             </div>
                           </div>
                           <div className="text-right">
@@ -521,6 +522,14 @@ export const MarkPaymentModal: React.FC<MarkPaymentModalProps> = ({
                   <div className="p-2.5 rounded-xl bg-black/50 border border-zinc-800 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 text-zinc-300">
                     <span>Late Fee Settled: <strong className="text-red-400">{formatCurrency(lateFeeCovered)}</strong></span>
                     <span>Applied to EMI Dues: <strong className="text-emerald-400">{formatCurrency(emiPrincipalApplied)}</strong></span>
+                    {overdueInfo?.isOverdue && (
+                      <span>
+                        Overdue Left:{' '}
+                        <strong className="text-amber-400">
+                          {formatCurrency(Math.max(0, overdueInfo.overdueEmiTotal - emiPrincipalApplied))}
+                        </strong>
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

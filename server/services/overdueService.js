@@ -66,10 +66,16 @@ function calculatePlanOverdue(plan, refDate = new Date()) {
     ? Number(plan.emiAmount)
     : outstanding;
 
-  const overdueEmiTotal = outstanding > 0 ? Math.min(outstanding, regularEmi * missedWeeks) : regularEmi * missedWeeks;
+  const partialEmiPaid = Math.max(0, Number(plan.partialEmiPaid) || 0);
+  const rawOverdueEmiTotal = outstanding > 0 ? Math.min(outstanding, regularEmi * missedWeeks) : regularEmi * missedWeeks;
+  const overdueEmiTotal = Math.max(0, rawOverdueEmiTotal - partialEmiPaid);
   const mandatoryOverduePayable = outstanding > 0
     ? Math.min(outstanding + lateFee, overdueEmiTotal + lateFee)
     : overdueEmiTotal + lateFee;
+
+  if (overdueEmiTotal === 0 && lateFee === 0) {
+    return empty;
+  }
 
   return {
     isOverdue: true,
@@ -77,6 +83,7 @@ function calculatePlanOverdue(plan, refDate = new Date()) {
     missedWeeks,
     missedPeriods: missedWeeks,
     overdueEmiTotal,
+    partialEmiPaid,
     lateFee,
     mandatoryOverduePayable,
     isCapped,

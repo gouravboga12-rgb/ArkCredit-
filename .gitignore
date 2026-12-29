@@ -37,3 +37,5 @@ playwright/.cache/
 image*.png
 *.pem
 .env*
+*firebase-adminsdk*.json
+google-services*.json

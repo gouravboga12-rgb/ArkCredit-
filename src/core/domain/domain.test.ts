@@ -367,4 +367,48 @@ describe('Financial Domain Calculations & Business Rules', () => {
     expect(normalizeLtvPercent(150, 100)).toBe(100);
     expect(normalizeLtvPercent(50, 100)).toBe(50);
   });
+
+  it('tracks partial EMI payments so overdue totals deduct ₹3,000 from ₹9,375 and roll forward cleanly', () => {
+    const plan: DuesPlan = {
+      id: 'plan_test_partial',
+      consumerId: 'c1',
+      planTypeId: 'pt1',
+      title: 'Test Product EMI',
+      referenceNumber: 'LN-2676-2323',
+      status: 'active',
+      outstandingAmount: 31000,
+      totalPaymentDue: 50000,
+      principal: 31000,
+      interest: 0,
+      processingFee: 0,
+      emiAmount: 3125,
+      nextEmiDate: '2026-12-14',
+      frequency: 'weekly',
+      totalEmis: 16,
+      remainingEmis: 10,
+      tenureWeeks: 16,
+      createdAt: '2026-10-01',
+      updatedAt: '2026-12-14',
+    };
+
+    const refDate = new Date('2026-12-29'); // 15 days overdue -> 3 weeks (₹9,375)
+    expect(calculatePlanOverdue(plan, refDate).overdueEmiTotal).toBe(9375);
+
+    // 1. Admin marks ₹3,000 paid (less than 1 full week ₹3,125)
+    const afterFirstPay = applyPaymentToPlan(plan, 3000);
+    expect(afterFirstPay.outstandingAmount).toBe(28000);
+    expect(afterFirstPay.partialEmiPaid).toBe(3000);
+    expect(afterFirstPay.remainingEmis).toBe(10);
+    expect(afterFirstPay.nextEmiDate).toBe('2026-12-14');
+    expect(calculatePlanOverdue(afterFirstPay, refDate).overdueEmiTotal).toBe(6375); // 9375 - 3000
+
+    // 2. Second ₹3,000 payment (total ₹6,000 -> clears 1 week ₹3,125 + carries ₹2,875)
+    const afterSecondPay = applyPaymentToPlan(afterFirstPay, 3000);
+    expect(afterSecondPay.outstandingAmount).toBe(25000);
+    expect(afterSecondPay.remainingEmis).toBe(9);
+    expect(afterSecondPay.nextEmiDate).toBe('2026-12-21');
+    expect(afterSecondPay.partialEmiPaid).toBe(2875);
+    expect(calculatePlanOverdue(afterSecondPay, refDate).missedWeeks).toBe(2);
+    expect(calculatePlanOverdue(afterSecondPay, refDate).overdueEmiTotal).toBe(3375); // 6250 - 2875
+  });
 });

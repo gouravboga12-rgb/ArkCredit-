@@ -118,6 +118,7 @@ export interface DuesPlan {
   productName?: string; // e.g. "Kanchipuram Silk Bridal Saree"
   linkedCardTypeId?: string;
   overdueAmount?: number; // Manual late fee / overdue charge entered by Admin
+  partialEmiPaid?: number; // Partial payment already credited toward current installment cycle
   missedWeeks?: number; // Count of missed weekly EMIs (1, 2, etc.)
   missedMonths?: number; // Deprecated, kept for backward compatibility
   overdueRemarks?: string; // Admin note for overdue fee

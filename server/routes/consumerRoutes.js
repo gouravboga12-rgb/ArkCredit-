@@ -859,6 +859,7 @@ router.post('/razorpay/verify-payment', async (req, res) => {
 
         plan.outstandingAmount = settlement.newOutstanding;
         plan.remainingEmis = settlement.newRemainingEmis;
+        plan.partialEmiPaid = settlement.newPartialEmiPaid;
         plan.status = settlement.newStatus;
         plan.nextEmiDate = settlement.nextEmiDate;
         plan.overdueAmount = settlement.newOverdueAmount;
@@ -880,6 +881,7 @@ router.post('/razorpay/verify-payment', async (req, res) => {
 
         p.outstandingAmount = settlement.newOutstanding;
         p.remainingEmis = settlement.newRemainingEmis;
+        p.partialEmiPaid = settlement.newPartialEmiPaid;
         p.status = settlement.newStatus;
         p.nextEmiDate = settlement.nextEmiDate;
         p.overdueAmount = settlement.newOverdueAmount;
@@ -893,10 +895,14 @@ router.post('/razorpay/verify-payment', async (req, res) => {
     // 4. Record Payment document in MongoDB
     const paymentId = `pay_${Date.now().toString(36)}`;
     const matchedPlanForRecord = planId && planId !== 'all' ? await DuesPlan.findOne({ id: planId, consumerId }) : null;
+    const baseEmiDesc =
+      totalEmisCovered > 0
+        ? `${totalEmisCovered} Weekly EMI${totalEmisCovered > 1 ? 's' : ''} Paid`
+        : 'Partial EMI Settlement';
     const installmentDesc =
       totalLateFeePaid > 0
-        ? `${Math.max(1, totalEmisCovered)} Weekly EMI(s) + ₹${totalLateFeePaid.toLocaleString('en-IN')} Late Fee`
-        : `${Math.max(1, totalEmisCovered)} Weekly EMI Paid`;
+        ? `${baseEmiDesc} + ₹${totalLateFeePaid.toLocaleString('en-IN')} Late Fee`
+        : baseEmiDesc;
 
     const payment = await Payment.create({
       id: paymentId,
@@ -984,30 +990,15 @@ router.post('/payments/initiate', async (req, res) => {
       if (plan) {
         planTypeId = plan.planTypeId || 'pt_loan_emi';
         const numAmt = Number(amount);
-        const emiAmt = plan.emiAmount > 0 ? plan.emiAmount : numAmt;
-        const newOutstanding = Math.max(0, plan.outstandingAmount - numAmt);
-        let emisCovered = 0;
-        if (newOutstanding === 0) {
-          emisCovered = plan.remainingEmis || 1;
-        } else {
-          emisCovered = Math.max(1, Math.min(plan.remainingEmis || 1, Math.round(numAmt / emiAmt)));
-        }
-        plan.outstandingAmount = newOutstanding;
-        plan.remainingEmis = Math.max(0, (plan.remainingEmis || 1) - emisCovered);
-        if (plan.outstandingAmount === 0 || plan.remainingEmis === 0) {
-          plan.status = 'completed';
-          plan.outstandingAmount = 0;
-          plan.remainingEmis = 0;
-          plan.nextEmiDate = '';
-        } else {
-          const paidCount = Math.max(0, (plan.totalEmis || 4) - plan.remainingEmis);
-          const baseDateStr = plan.firstEmiDate || plan.startDate || (plan.createdAt ? plan.createdAt.split('T')[0] : '2026-11-02');
-          const base = new Date(baseDateStr);
-          const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
-          const nextDate = new Date(validBase);
-          nextDate.setDate(validBase.getDate() + (7 * paidCount));
-          plan.nextEmiDate = nextDate.toISOString().split('T')[0];
-        }
+        const settlement = applyPaymentToPlanDoc(plan, numAmt);
+        plan.outstandingAmount = settlement.newOutstanding;
+        plan.remainingEmis = settlement.newRemainingEmis;
+        plan.partialEmiPaid = settlement.newPartialEmiPaid;
+        plan.status = settlement.newStatus;
+        plan.nextEmiDate = settlement.nextEmiDate;
+        plan.overdueAmount = settlement.newOverdueAmount;
+        plan.missedWeeks = settlement.missedWeeks;
+        plan.missedMonths = settlement.missedMonths;
         await plan.save();
       }
     }

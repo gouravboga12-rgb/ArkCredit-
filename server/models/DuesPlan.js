@@ -34,6 +34,7 @@ const DuesPlanSchema = new mongoose.Schema({
   frequency: { type: String, enum: ['weekly', 'monthly'], default: 'weekly' },
   linkedCardTypeId: { type: String, default: 'card_emi_privilege' },
   overdueAmount: { type: Number, default: 0 },
+  partialEmiPaid: { type: Number, default: 0 },
   missedWeeks: { type: Number, default: 0 },
   missedMonths: { type: Number, default: 0 },
   overdueRemarks: { type: String, default: '' },

@@ -61,6 +61,7 @@ export interface PlanOverdueInfo {
   missedWeeks: number;
   missedPeriods: number;
   overdueEmiTotal: number;
+  partialEmiPaid: number;
   lateFee: number;
   mandatoryOverduePayable: number;
   isCapped: boolean;
@@ -89,6 +90,7 @@ export function calculatePlanOverdue(
     missedWeeks: 0,
     missedPeriods: 0,
     overdueEmiTotal: 0,
+    partialEmiPaid: 0,
     lateFee: 0,
     mandatoryOverduePayable: 0,
     isCapped: false,
@@ -138,10 +140,16 @@ export function calculatePlanOverdue(
 
   const outstanding = plan.outstandingAmount !== undefined ? plan.outstandingAmount : 0;
   const regularEmi = (plan.emiAmount !== undefined && plan.emiAmount > 0) ? plan.emiAmount : outstanding;
-  const overdueEmiTotal = outstanding > 0 ? Math.min(outstanding, regularEmi * missedWeeks) : regularEmi * missedWeeks;
+  const partialEmiPaid = Math.max(0, Number(plan.partialEmiPaid) || 0);
+  const rawOverdueEmiTotal = outstanding > 0 ? Math.min(outstanding, regularEmi * missedWeeks) : regularEmi * missedWeeks;
+  const overdueEmiTotal = Math.max(0, rawOverdueEmiTotal - partialEmiPaid);
   const mandatoryOverduePayable = outstanding > 0
     ? Math.min(outstanding + lateFee, overdueEmiTotal + lateFee)
     : overdueEmiTotal + lateFee;
+
+  if (overdueEmiTotal === 0 && lateFee === 0) {
+    return empty;
+  }
 
   return {
     isOverdue: true,
@@ -149,6 +157,7 @@ export function calculatePlanOverdue(
     missedWeeks,
     missedPeriods: missedWeeks,
     overdueEmiTotal,
+    partialEmiPaid,
     lateFee,
     mandatoryOverduePayable,
     isCapped,
@@ -329,7 +338,12 @@ export function applyPaymentToPlan(
   paymentAmount: number,
   isEmiPayment = false
 ): DuesPlan {
-  const actualPay = Math.min(plan.outstandingAmount, Math.max(0, paymentAmount));
+  const lateFee = Math.max(0, Number(plan.overdueAmount) || 0);
+  const lateFeePaid = Math.min(Math.max(0, paymentAmount), lateFee);
+  const newOverdueAmount = Math.max(0, lateFee - lateFeePaid);
+  const emiCredit = Math.max(0, Math.max(0, paymentAmount) - lateFeePaid);
+
+  const actualPay = Math.min(plan.outstandingAmount, emiCredit);
   const newOutstanding = Math.max(0, plan.outstandingAmount - actualPay);
 
   // Proportionally reduce principal and interest
@@ -338,19 +352,31 @@ export function applyPaymentToPlan(
   const newInterest = Math.round(plan.interest * ratio);
   const newFee = Math.max(0, newOutstanding - newPrincipal - newInterest);
 
+  const prevPartial = Math.max(0, Number(plan.partialEmiPaid) || 0);
+  const creditPool = prevPartial + actualPay;
+  const regularEmi = plan.emiAmount > 0 ? plan.emiAmount : (creditPool || 1);
+
   let newRemainingEmis = plan.remainingEmis;
   let newNextEmiDate = plan.nextEmiDate;
+  let newPartialEmiPaid = 0;
+  let weeksPaid = 0;
 
-  if (isEmiPayment || actualPay >= plan.emiAmount) {
-    const regularEmi = plan.emiAmount > 0 ? plan.emiAmount : 1;
-    const weeksPaid = Math.max(1, Math.min(plan.remainingEmis, Math.floor(actualPay / regularEmi)));
+  if (newOutstanding === 0) {
+    newRemainingEmis = 0;
+    newPartialEmiPaid = 0;
+  } else if (isEmiPayment || creditPool >= regularEmi) {
+    weeksPaid = Math.min(plan.remainingEmis, Math.floor((creditPool + 0.01) / regularEmi));
+    const leftover = Math.max(0, Math.round(creditPool - weeksPaid * regularEmi));
     newRemainingEmis = Math.max(0, plan.remainingEmis - weeksPaid);
-    if (newRemainingEmis > 0 && newOutstanding > 0) {
+    newPartialEmiPaid = newRemainingEmis === 0 ? 0 : Math.min(newOutstanding, leftover);
+    if (weeksPaid > 0 && newRemainingEmis > 0) {
       newNextEmiDate =
         plan.frequency === 'monthly'
           ? advanceDateByOneMonth(plan.nextEmiDate)
           : advanceDateByWeeks(plan.nextEmiDate, weeksPaid);
     }
+  } else {
+    newPartialEmiPaid = Math.min(newOutstanding, Math.round(creditPool));
   }
 
   return {
@@ -361,10 +387,11 @@ export function applyPaymentToPlan(
     processingFee: newFee,
     remainingEmis: newRemainingEmis,
     nextEmiDate: newNextEmiDate,
-    overdueAmount: 0,
-    missedWeeks: 0,
-    missedMonths: 0,
-    overdueRemarks: undefined,
+    partialEmiPaid: newOutstanding === 0 ? 0 : newPartialEmiPaid,
+    overdueAmount: newOutstanding === 0 ? 0 : newOverdueAmount,
+    missedWeeks: newOutstanding === 0 ? 0 : Math.max(0, (plan.missedWeeks || 0) - weeksPaid),
+    missedMonths: newOutstanding === 0 ? 0 : Math.max(0, (plan.missedMonths || 0) - weeksPaid),
+    overdueRemarks: newOverdueAmount === 0 ? undefined : plan.overdueRemarks,
     status: newOutstanding === 0 ? 'closed' : 'active',
     updatedAt: new Date().toISOString(),
   };

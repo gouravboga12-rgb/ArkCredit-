@@ -54,13 +54,19 @@ function applyPaymentToPlanDoc(plan, paidAmount) {
 
   const totalEmis = Math.max(1, Number(plan.totalEmis) || 4);
   const prevRemaining = Math.max(1, Number(plan.remainingEmis) || 1);
-  const emiAmt = Number(plan.emiAmount) > 0 ? Number(plan.emiAmount) : (actualEmiApplied || numAmount || 1);
+  const prevPartialPaid = Math.max(0, Number(plan.partialEmiPaid) || 0);
+  const creditPool = prevPartialPaid + actualEmiApplied;
+  const emiAmt = Number(plan.emiAmount) > 0 ? Number(plan.emiAmount) : (creditPool || numAmount || 1);
 
   let emisCovered = 0;
+  let newPartialEmiPaid = 0;
   if (newOutstanding === 0) {
     emisCovered = prevRemaining;
-  } else if (actualEmiApplied > 0) {
-    emisCovered = Math.min(prevRemaining, Math.floor((actualEmiApplied + 1) / emiAmt));
+    newPartialEmiPaid = 0;
+  } else if (creditPool > 0 && emiAmt > 0) {
+    emisCovered = Math.min(prevRemaining, Math.floor((creditPool + 0.01) / emiAmt));
+    const leftover = Math.max(0, Math.round(creditPool - emisCovered * emiAmt));
+    newPartialEmiPaid = emisCovered >= prevRemaining ? 0 : Math.min(newOutstanding, leftover);
   }
 
   const newRemainingEmis = Math.max(0, prevRemaining - emisCovered);
@@ -69,30 +75,51 @@ function applyPaymentToPlanDoc(plan, paidAmount) {
   let nextEmiDate = plan.nextEmiDate || '';
   if (isCompleted) {
     nextEmiDate = '';
+    newPartialEmiPaid = 0;
   } else if (emisCovered > 0) {
-    const paidCount = Math.max(0, totalEmis - newRemainingEmis);
-    const baseDateStr =
-      plan.firstEmiDate ||
-      plan.startDate ||
-      (plan.createdAt ? String(plan.createdAt).split('T')[0] : '2026-11-02');
-    const base = new Date(baseDateStr);
-    const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
-    const nextDate = new Date(validBase);
-    nextDate.setDate(validBase.getDate() + 7 * paidCount);
-    nextEmiDate = nextDate.toISOString().split('T')[0];
+    const existingNext = plan.nextEmiDate ? new Date(plan.nextEmiDate) : null;
+    if (existingNext && !isNaN(existingNext.getTime())) {
+      if (plan.frequency === 'monthly') {
+        const day = existingNext.getDate();
+        existingNext.setMonth(existingNext.getMonth() + emisCovered);
+        if (existingNext.getDate() !== day) existingNext.setDate(0);
+      } else {
+        existingNext.setDate(existingNext.getDate() + 7 * emisCovered);
+      }
+      nextEmiDate = existingNext.toISOString().split('T')[0];
+    } else {
+      const paidCount = Math.max(0, totalEmis - newRemainingEmis);
+      const baseDateStr =
+        plan.firstEmiDate ||
+        plan.startDate ||
+        (plan.createdAt ? String(plan.createdAt).split('T')[0] : '2026-11-02');
+      const base = new Date(baseDateStr);
+      const validBase = isNaN(base.getTime()) ? new Date('2026-11-02') : base;
+      const nextDate = new Date(validBase);
+      nextDate.setDate(validBase.getDate() + 7 * paidCount);
+      nextEmiDate = nextDate.toISOString().split('T')[0];
+    }
   }
+
+  const remainingManualWeeks = isCompleted
+    ? 0
+    : Math.max(0, (Number(plan.missedWeeks) || 0) - emisCovered);
+  const remainingManualMonths = isCompleted
+    ? 0
+    : Math.max(0, (Number(plan.missedMonths) || 0) - emisCovered);
 
   return {
     lateFeePaid,
     emiAmountApplied: actualEmiApplied,
     emisCovered,
+    newPartialEmiPaid,
     newOverdueAmount: isCompleted ? 0 : newOverdueAmount,
     newOutstanding: isCompleted ? 0 : newOutstanding,
     newRemainingEmis: isCompleted ? 0 : newRemainingEmis,
     newStatus: isCompleted ? 'completed' : 'active',
     nextEmiDate,
-    missedWeeks: isCompleted || emisCovered > 0 ? 0 : Number(plan.missedWeeks) || 0,
-    missedMonths: isCompleted || emisCovered > 0 ? 0 : Number(plan.missedMonths) || 0,
+    missedWeeks: remainingManualWeeks,
+    missedMonths: remainingManualMonths,
   };
 }
 

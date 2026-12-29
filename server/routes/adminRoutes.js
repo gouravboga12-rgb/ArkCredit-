@@ -338,6 +338,15 @@ router.post(['/plans', '/dues'], async (req, res) => {
       status: req.body.status || 'active',
     });
     await logActivity('Admin', 'CREATE_DUES_PLAN', newPlan.consumerId, newPlan.title, '-', `₹${newPlan.totalPaymentDue || newPlan.principal}`);
+    const planNotif = await AppNotification.create({
+      id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      consumerId: newPlan.consumerId,
+      title: `New EMI Plan Assigned: ${newPlan.title}`,
+      message: `A new EMI plan of ₹${Number(newPlan.totalPaymentDue || newPlan.principal).toLocaleString('en-IN')} (${Number(newPlan.emiAmount || 0).toLocaleString('en-IN')}/wk) has been assigned. First due date: ${newPlan.nextEmiDate}.`,
+      type: 'emi_assigned',
+      read: false,
+    });
+    emitNotification(newPlan.consumerId, planNotif);
     emitDuesUpdated(newPlan.consumerId, { plan: newPlan, action: 'created' });
     return res.status(201).json(newPlan);
   } catch (err) {
@@ -382,6 +391,15 @@ router.put(['/plans/:id', '/dues/:id'], async (req, res) => {
 
     const updated = await DuesPlan.findOneAndUpdate({ id: req.params.id }, { $set: req.body }, { new: true });
     if (updated) {
+      const editNotif = await AppNotification.create({
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        consumerId: updated.consumerId,
+        title: `EMI Plan Updated: ${updated.title}`,
+        message: `Admin updated your ${updated.title} plan. Current balance: ₹${Number(updated.outstandingAmount || 0).toLocaleString('en-IN')}${updated.nextEmiDate ? `, Next due: ${updated.nextEmiDate}` : ''}.`,
+        type: 'emi_updated',
+        read: false,
+      });
+      emitNotification(updated.consumerId, editNotif);
       emitDuesUpdated(updated.consumerId, { plan: updated, action: 'updated' });
     }
     return res.json(updated);
@@ -425,6 +443,17 @@ router.post(['/plans/:id/overdue', '/dues/:id/overdue'], async (req, res) => {
       { new: true }
     );
     await logActivity('Admin', 'APPLY_OVERDUE_FEE', updated.consumerId, updated.title, 'No penalty', `Penalty ₹${overdueAmount} (${finalWeeks} wks)`);
+    if (Number(overdueAmount) > 0) {
+      const feeNotif = await AppNotification.create({
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        consumerId: updated.consumerId,
+        title: `Late Payment Fee Applied: ${updated.title}`,
+        message: `A late payment fee of ₹${Number(overdueAmount).toLocaleString('en-IN')} (${finalWeeks} wk overdue) was added to ${updated.title}.${remarks ? ` Note: ${remarks}` : ''}`,
+        type: 'overdue_alert',
+        read: false,
+      });
+      emitNotification(updated.consumerId, feeNotif);
+    }
     emitDuesUpdated(updated.consumerId, { plan: updated, action: 'overdue_fee' });
     return res.json(enrichPlanWithOverdue(updated));
   } catch (err) {
@@ -566,6 +595,7 @@ router.post(['/payments/offline', '/plans/:planId/mark-paid'], async (req, res) 
           $set: {
             outstandingAmount: settlement.newOutstanding,
             remainingEmis: settlement.newRemainingEmis,
+            partialEmiPaid: settlement.newPartialEmiPaid,
             status: settlement.newStatus,
             nextEmiDate: settlement.nextEmiDate,
             overdueAmount: settlement.newOverdueAmount,
@@ -579,7 +609,7 @@ router.post(['/payments/offline', '/plans/:planId/mark-paid'], async (req, res) 
         const emiPart =
           settlement.emisCovered > 0
             ? `${settlement.emisCovered} Weekly EMI${settlement.emisCovered > 1 ? 's' : ''} Paid`
-            : 'Partial EMI Settlement';
+            : `Partial EMI Paid (₹${settlement.emiAmountApplied.toLocaleString('en-IN')})`;
         resolvedInstallmentDesc =
           lateFeePaid > 0 ? `${emiPart} + ₹${lateFeePaid.toLocaleString('en-IN')} Late Fee` : emiPart;
       }
